@@ -1,5 +1,15 @@
 package com.example.radioplayer.models
 
+/**
+ * Representa uma única faixa de áudio reproduzível (ou um "molde" de faixa
+ * segmentada, no caso de músicas especiais estilo GTA ou blocos de notícia
+ * estilo Fallout).
+ *
+ * As propriedades de classificação (isMusicTrack, isJingleTrack, etc.) centralizam
+ * num único lugar a lógica de "que tipo de áudio é esse", que antes estava
+ * espalhada pelo RadioMediaService inteiro como checagens de string soltas
+ * (mediaId.contains("_dj_"), filePath.contains("/music/"), etc.).
+ */
 data class AudioTrack(
     val id: String,
     val title: String,
@@ -22,4 +32,26 @@ data class AudioTrack(
 
     val isNewsBlock: Boolean
         get() = newsIntroOptions != null && newsOutroOptions != null
+
+    val hasSegments: Boolean
+        get() = isNewsBlock || isSpecialTrack || !midSegments.isNullOrEmpty() || !introOptions.isNullOrEmpty()
+
+    val isMusicTrack: Boolean
+        get() = type == AudioType.MUSIC || filePath.contains("/music/")
+
+    val isDjTalkTrack: Boolean
+        get() = type == AudioType.DJ_TALK || filePath.contains("/dj_talks/")
+
+    val isJingleTrack: Boolean
+        get() = type == AudioType.JINGLE || filePath.contains("/jingles/")
+
+    val isAdTrack: Boolean
+        get() = type == AudioType.AD || id.contains("_ad_")
+
+    val isRadioHelloTrack: Boolean
+        get() = type == AudioType.RADIO_HELLO || filePath.contains("/radio_hello/") || id.contains("radiohello")
+
+    /** Faixas que devem tocar sem fade-in (sobem direto pro volume final). */
+    val isNoFadeType: Boolean
+        get() = isNewsBlock || isRadioHelloTrack
 }

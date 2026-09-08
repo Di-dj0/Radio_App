@@ -4,6 +4,11 @@ import com.example.radioplayer.models.AudioTrack
 import com.example.radioplayer.models.RadioStation
 import kotlin.random.Random
 
+/**
+ * Decide a ORDEM de reprodução (qual o próximo AudioTrack a tocar) para uma
+ * estação. Não sabe nada sobre ExoPlayer, fades ou crossfade — isso é
+ * responsabilidade da camada `player`.
+ */
 class RadioPlaybackManager(val station: RadioStation) {
 
     private var unplayedMusic = station.musicTracks.shuffled().toMutableList()
@@ -15,7 +20,7 @@ class RadioPlaybackManager(val station: RadioStation) {
     init {
         prepareNextSegment()
 
-        // Safely perform tuning skip on track items
+        // "Sintonização": pula alguns itens iniciais pra não começar sempre igual
         val stepsToSkip = Random.nextInt(1, 5)
         repeat(stepsToSkip) {
             if (playbackQueue.isNotEmpty()) {
@@ -36,6 +41,16 @@ class RadioPlaybackManager(val station: RadioStation) {
             "Station '${station.name}' has no audio tracks to play."
         }
         return playbackQueue.removeAt(0)
+    }
+
+    fun peekNextTrack(): AudioTrack {
+        if (playbackQueue.isEmpty()) {
+            prepareNextSegment()
+        }
+        check(playbackQueue.isNotEmpty()) {
+            "Station '${station.name}' has no audio tracks to play."
+        }
+        return playbackQueue.first()
     }
 
     private fun prepareNextSegment() {
@@ -91,16 +106,6 @@ class RadioPlaybackManager(val station: RadioStation) {
                 playbackQueue.add(newsTemplate)
             }
         }
-    }
-
-    fun peekNextTrack(): AudioTrack {
-        if (playbackQueue.isEmpty()) {
-            prepareNextSegment()
-        }
-        check(playbackQueue.isNotEmpty()) {
-            "Station '${station.name}' has no audio tracks to play."
-        }
-        return playbackQueue.first()
     }
 
     private val maxFadeDjDurationMs = 9000L
