@@ -3,15 +3,6 @@ package com.example.radioplayer.player
 import com.example.radioplayer.models.AudioTrack
 import kotlin.random.Random
 
-/**
- * Responsabilidade única: dado um AudioTrack "composto" (música especial
- * estilo GTA ou bloco de notícia estilo Fallout), decidir a sequência exata
- * de arquivos a enfileirar no ExoPlayer como playlist interna.
- *
- * É pura (sem estado, sem dependência de Android) — fácil de testar
- * isoladamente. Extraída do RadioMediaService, onde vivia como um método
- * privado de ~60 linhas no meio da lógica de reprodução.
- */
 object SegmentSequencer {
 
     fun buildSegmentPaths(track: AudioTrack): List<String> {

@@ -6,15 +6,6 @@ import androidx.media3.common.MediaMetadata
 import com.example.radioplayer.models.AudioTrack
 import com.example.radioplayer.models.RadioStation
 
-/**
- * Responsabilidade única: transformar um AudioTrack (mais a estação dona
- * dele) em uma lista de MediaItem prontos para o ExoPlayer, já com metadados
- * (título, artista, ícone) resolvidos.
- *
- * Extraído do meio do `playNextTrack` do RadioMediaService, que antes
- * misturava resolução de título/artista, montagem de MediaMetadata e
- * montagem de MediaItems tudo na mesma função.
- */
 object MediaItemFactory {
 
     fun resolveTitleAndArtist(track: AudioTrack, station: RadioStation?): Pair<String, String> {
@@ -32,22 +23,26 @@ object MediaItemFactory {
         }
     }
 
-    fun buildMetadata(track: AudioTrack, station: RadioStation?): MediaMetadata {
+    fun buildMetadata(track: AudioTrack, station: RadioStation?, artworkData: ByteArray?): MediaMetadata {
         val (displayTitle, displayArtist) = resolveTitleAndArtist(track, station)
 
         val extras = Bundle().apply {
             putString("icon_path", station?.iconPath)
         }
 
-        return MediaMetadata.Builder()
+        val builder = MediaMetadata.Builder()
             .setTitle(displayTitle)
             .setArtist(displayArtist)
             .setSubtitle(station?.frequency)
             .setExtras(extras)
-            .build()
+
+        if (artworkData != null) {
+            builder.setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+
+        return builder.build()
     }
 
-    /** Constrói os MediaItems finais (um só, ou vários se a faixa tiver segmentos). */
     fun buildMediaItems(track: AudioTrack, metadata: MediaMetadata): List<MediaItem> {
         if (!track.hasSegments) {
             if (track.filePath.isBlank()) return emptyList()

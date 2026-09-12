@@ -425,7 +425,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
                 dualDeck.clearDucking()
             }
 
-            val metadata = MediaItemFactory.buildMetadata(nextTrack, station)
+            val metadata = MediaItemFactory.buildMetadata(nextTrack, station, artworkProvider.getArtwork(station))
             val mediaItems = MediaItemFactory.buildMediaItems(nextTrack, metadata)
 
             if (mediaItems.isEmpty()) {

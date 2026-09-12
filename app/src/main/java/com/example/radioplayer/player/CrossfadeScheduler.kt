@@ -9,41 +9,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-/**
- * Callbacks que o CrossfadeScheduler dispara conforme decide que é hora de
- * cruzar/avançar as faixas. Quem implementa (o RadioMediaService) decide
- * *como* tocar a próxima faixa; o Scheduler só decide *quando*.
- */
 interface CrossfadeListener {
     fun activeDeck(): PlaybackDeck?
     fun isTuningTransition(): Boolean
     fun isDjFollowingAd(): Boolean
-
-    /** Começa a baixar o volume do deck atual em background e já prepara o próximo. */
     fun onFadeOutAndAdvance(durationMs: Long)
-
-    /** Avança pra próxima faixa sem fade (transições instantâneas: fim de jingle/vinheta/hello). */
     fun onAdvance()
-
-    /** Avança fazendo "duck" (abaixa) o volume da música que já está tocando (transição DJ -> Música). */
     fun onDuckAndAdvance()
-
-    /** Caso especial: anúncio -> música especial, com um blend rápido. */
     fun onAdToSpecialBlend(timeLeft: Long)
-
-    /** Fim do efeito de sintonização -> começa a estação pendente. */
     fun onTuningFadeComplete(durationMs: Long)
 }
 
-/**
- * Responsabilidade única: rodar o loop de monitoramento (antes chamado
- * `startCrossfadeMonitor`) que decide, a cada 200ms, se é hora de iniciar
- * um crossfade/avanço com base no tipo da faixa atual e da próxima.
- *
- * Extraído do RadioMediaService — era um método de ~100 linhas cheio de
- * `mediaId.contains(...)` que hoje usa as propriedades de classificação
- * centralizadas em AudioTrack.
- */
 class CrossfadeScheduler(
     private val scope: CoroutineScope,
     private val playbackManager: () -> RadioPlaybackManager?,

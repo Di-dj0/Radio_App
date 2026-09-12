@@ -7,14 +7,6 @@ import androidx.core.graphics.scale
 import com.example.radioplayer.models.RadioStation
 import java.io.ByteArrayOutputStream
 
-/**
- * Responsabilidade única: carregar o ícone (logo) de uma estação a partir dos
- * assets, redimensionar/comprimir pra um tamanho seguro de transporte via
- * Binder IPC (companion do relógio Samsung) e cachear o resultado.
- *
- * Extraído do RadioMediaService, onde vivia como `getStationArtwork` +
- * `artworkCache` soltos no meio de outras responsabilidades.
- */
 class ArtworkProvider(private val assets: AssetManager) {
 
     private val cache = mutableMapOf<String, ByteArray>()
