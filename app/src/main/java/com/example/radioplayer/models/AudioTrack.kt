@@ -27,6 +27,12 @@ data class AudioTrack(
     val newsEndingOptions: List<String>? = null, // pool combinado de "ending" + "sponsor"
     val newsOutroOptions: List<String>? = null
 ) {
+    companion object {
+        /** DJ_talks acima deste limite não são elegíveis pra blend/crossfade
+         * (nem duckando sob música, nem servindo de DJ de transição) — tocam
+         * sozinhos, do início ao fim, sem fade em nenhuma ponta. */
+        const val MAX_FADE_DJ_DURATION_MS = 9000L
+    }
     val isSpecialTrack: Boolean
         get() = introOptions != null && outroOptions != null
 
@@ -41,6 +47,9 @@ data class AudioTrack(
 
     val isDjTalkTrack: Boolean
         get() = type == AudioType.DJ_TALK || filePath.contains("/dj_talks/")
+
+    val isLongSoloDjTalk: Boolean
+        get() = isDjTalkTrack && (durationMs ?: 0L) > MAX_FADE_DJ_DURATION_MS
 
     val isJingleTrack: Boolean
         get() = type == AudioType.JINGLE || filePath.contains("/jingles/")

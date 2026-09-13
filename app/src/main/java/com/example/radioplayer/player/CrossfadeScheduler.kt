@@ -16,6 +16,7 @@ interface CrossfadeListener {
     fun onFadeOutAndAdvance(durationMs: Long)
     fun onAdvance()
     fun onDuckAndAdvance()
+    fun onAdvanceWithFadeIn(fadeInMs: Long)
     fun onAdToSpecialBlend(timeLeft: Long)
     fun onTuningFadeComplete(durationMs: Long)
 }
@@ -28,6 +29,7 @@ class CrossfadeScheduler(
     private var job: Job? = null
     private val djToMusicOverlapMs = 2500L
     private val specialBlendAfterAdMs = 2000L
+    private val longDjExitOverlapMs = 5000L
 
     fun start() {
         job?.cancel()
@@ -53,6 +55,7 @@ class CrossfadeScheduler(
 
         when {
             mediaId.contains("_music_") -> handleMusicPlaying(mediaId, timeLeft, nextTrack)
+            mediaId.contains("_djlong_") -> handleLongSoloDjPlaying(timeLeft)
             mediaId.contains("_dj_") -> handleDjPlaying(timeLeft, nextTrack)
             mediaId.contains("_jingle") -> if (timeLeft in 1..500) listener.onAdvance()
             mediaId.contains("_newsblock") -> Unit // deixa o ExoPlayer tocar os segmentos em sequência
@@ -67,8 +70,8 @@ class CrossfadeScheduler(
         val lowerId = mediaId.lowercase()
         val isSpecialIntroOrMid = lowerId.contains("intro") || lowerId.contains("mid")
         val isSpecialOutro = lowerId.contains("outro")
-
-        val nextIsDj = nextTrack?.isDjTalkTrack == true
+        val nextIsLongSoloDj = nextTrack?.isLongSoloDjTalk == true
+        val nextIsDj = nextTrack?.isDjTalkTrack == true && !nextIsLongSoloDj
         val nextIsJingle = nextTrack?.isJingleTrack == true
 
         when {
@@ -109,6 +112,12 @@ class CrossfadeScheduler(
             nextIsSpecialMusic -> if (listener.isDjFollowingAd()) listener.onAdToSpecialBlend(timeLeft)
             nextIsMusic -> if (timeLeft <= djToMusicOverlapMs) listener.onDuckAndAdvance()
             else -> if (timeLeft in 1..500) listener.onAdvance()
+        }
+    }
+
+    private fun handleLongSoloDjPlaying(timeLeft: Long) {
+        if (timeLeft in 1..longDjExitOverlapMs && timeLeft > longDjExitOverlapMs - 500) {
+            listener.onAdvanceWithFadeIn(longDjExitOverlapMs)
         }
     }
 }

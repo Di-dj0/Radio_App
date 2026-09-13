@@ -75,7 +75,7 @@ class DualDeckEngine(
                 deck.player.volume = 0.0f
                 deck.fadeIn(1500L)
             }
-            track.isMusicTrack || isFirstTrackOfStation -> {
+            track.isMusicTrack || (isFirstTrackOfStation && !track.isDjTalkTrack) -> {
                 deck.player.volume = 0.0f
                 val musicFadeInMs = specialFadeInOverrideMs ?: (if (track.isSpecialTrack) 1000L else 4000L)
                 if (duckToHalfVolume && !track.isSpecialTrack) {

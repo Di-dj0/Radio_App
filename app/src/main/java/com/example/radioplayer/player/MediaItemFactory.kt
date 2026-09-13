@@ -46,10 +46,11 @@ object MediaItemFactory {
     fun buildMediaItems(track: AudioTrack, metadata: MediaMetadata): List<MediaItem> {
         if (!track.hasSegments) {
             if (track.filePath.isBlank()) return emptyList()
+            val mediaId = if (track.isLongSoloDjTalk) "${track.id}_djlong_" else track.id
             return listOf(
                 MediaItem.Builder()
                     .setUri(assetUri(track.filePath))
-                    .setMediaId(track.id)
+                    .setMediaId(mediaId)
                     .setMediaMetadata(metadata)
                     .build()
             )

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import androidx.palette.graphics.Palette
+import com.example.radioplayer.ui.components.DialStationSelector
 import com.example.radioplayer.ui.components.GtaCanvasSkipNextIcon
 import com.example.radioplayer.ui.components.GtaText
 import com.example.radioplayer.ui.components.RadialStationSelector
@@ -184,9 +185,10 @@ fun PlayerScreen(viewModel: RadioViewModel) {
 
     if (showStationsDialog) {
         if (gameColors.stationSelectorStyle == "list") {
-            StationListDialog(
+            DialStationSelector(
                 stations = availableStations,
-                onStationSelected = { viewModel.switchStation(it) },
+                accentColor = accentColor,
+                onStationSelected = { stationId -> viewModel.switchStation(stationId) },
                 onDismiss = { showStationsDialog = false }
             )
         } else {

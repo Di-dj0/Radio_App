@@ -49,8 +49,15 @@ class PlaybackDeck(
             val delayTime = (durationMs / steps).coerceAtLeast(1L)
             for (i in 0..steps) {
                 if (!isActive) break
-                val fraction = i.toFloat() / steps
-                player.volume = fromVolume + (targetVolume - fromVolume) * fraction
+                val linearFraction = i.toFloat() / steps
+                // Curva ease-in (quadrática) em vez de rampa linear: o ouvido
+                // humano percebe volume de forma logarítmica, não linear com a
+                // amplitude do sinal. Uma rampa linear soa como se já tivesse
+                // chegado ao volume máximo bem antes da metade do tempo. Subindo
+                // devagar no início e acelerando perto do fim, o crossfade soa
+                // suave do começo ao fim.
+                val curvedFraction = linearFraction * linearFraction
+                player.volume = fromVolume + (targetVolume - fromVolume) * curvedFraction
                 delay(delayTime)
             }
             player.volume = targetVolume

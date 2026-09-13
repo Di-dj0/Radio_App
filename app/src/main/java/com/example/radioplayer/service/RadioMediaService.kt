@@ -369,6 +369,10 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         playNextTrack(duckToHalfVolume = true)
     }
 
+    override fun onAdvanceWithFadeIn(fadeInMs: Long) {
+        playNextTrack(specialFadeInOverrideMs = fadeInMs)
+    }
+
     override fun onAdToSpecialBlend(timeLeft: Long) {
         if (timeLeft in 1..specialBlendAfterAdMs && timeLeft > specialBlendAfterAdMs - 500) {
             isDjFollowingAd = false
@@ -384,11 +388,11 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
 
     private fun handleAdEnded() {
         val nextTrack = playbackManager?.peekNextTrack()
-        val nextWasDj = nextTrack?.isDjTalkTrack == true
+        val nextWasShortDj = nextTrack?.isDjTalkTrack == true && nextTrack.isLongSoloDjTalk != true
 
         playNextTrack()
 
-        if (nextWasDj) {
+        if (nextWasShortDj) {
             val upcomingAfterDj = playbackManager?.peekNextTrack()
             val upcomingIsSpecial = upcomingAfterDj?.isSpecialTrack == true
 

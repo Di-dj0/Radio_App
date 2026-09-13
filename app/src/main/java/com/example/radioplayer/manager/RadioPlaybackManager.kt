@@ -69,6 +69,11 @@ class RadioPlaybackManager(val station: RadioStation) {
             if (unplayedJingles.isEmpty()) {
                 unplayedJingles = station.jingles.shuffled().toMutableList()
             }
+            // for radios in Forza Horizon
+            val longDjChance = Random.nextFloat() * 0.10f + 0.75f // 75%–85%
+            if (Random.nextFloat() < longDjChance) {
+                drawDjTalk(requireShort = false)?.let { playbackQueue.add(it) }
+            }
         }
 
         // 3. DJ Intro
@@ -108,20 +113,22 @@ class RadioPlaybackManager(val station: RadioStation) {
         }
     }
 
-    private val maxFadeDjDurationMs = 9000L
-
     private fun drawDjTalk(requireShort: Boolean): AudioTrack? {
         if (station.djTalks.isEmpty()) return null
 
-        fun isShort(track: AudioTrack) = (track.durationMs ?: 0L) <= maxFadeDjDurationMs
+        fun isShort(track: AudioTrack) = !track.isLongSoloDjTalk
 
-        val pool = if (requireShort) unplayedDjTalks.filter { isShort(it) } else unplayedDjTalks
+        val pool = if (requireShort) {
+            unplayedDjTalks.filter { isShort(it) }
+        } else {
+            unplayedDjTalks.filter { !isShort(it) }
+        }
 
         val chosen = pool.randomOrNull() ?: run {
             if (requireShort) {
                 station.djTalks.filter { isShort(it) }.randomOrNull()
             } else {
-                unplayedDjTalks.randomOrNull()
+                station.djTalks.filter { !isShort(it) }.randomOrNull()
             }
         } ?: return null
 
