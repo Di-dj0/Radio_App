@@ -22,12 +22,25 @@ class PlaybackDeck(
 ) {
     private var fadeInJob: Job? = null
     private var fadeOutJob: Job? = null
+    private var baseVolume: Float = 1.0f
+    private var externalScale: Float = 1.0f
 
     val isPlaying: Boolean get() = player.isPlaying
     val currentMediaId: String get() = player.currentMediaItem?.mediaId ?: ""
     val duration: Long get() = player.duration
     val currentPosition: Long get() = player.currentPosition
-    val volume: Float get() = player.volume
+    val volume: Float get() = baseVolume
+    val hasNextMediaItem: Boolean get() = player.hasNextMediaItem()
+    val mediaItemCount: Int get() = player.mediaItemCount
+
+    private fun applyVolume() {
+        player.volume = (baseVolume * externalScale).coerceIn(0f, 1f)
+    }
+
+    fun setVolumeScale(scale: Float) {
+        externalScale = scale.coerceIn(0f, 1f)
+        applyVolume()
+    }
 
     fun cancelFades() {
         fadeInJob?.cancel()
@@ -44,43 +57,54 @@ class PlaybackDeck(
 
     fun fadeIn(durationMs: Long = 3000L, targetVolume: Float = 1.0f, fromVolume: Float = 0.0f) {
         fadeInJob?.cancel()
+        baseVolume = fromVolume
+        applyVolume()
         fadeInJob = scope.launch {
             val steps = 30
             val delayTime = (durationMs / steps).coerceAtLeast(1L)
             for (i in 0..steps) {
                 if (!isActive) break
                 val linearFraction = i.toFloat() / steps
-                // Curva ease-in (quadrática) em vez de rampa linear: o ouvido
-                // humano percebe volume de forma logarítmica, não linear com a
-                // amplitude do sinal. Uma rampa linear soa como se já tivesse
-                // chegado ao volume máximo bem antes da metade do tempo. Subindo
-                // devagar no início e acelerando perto do fim, o crossfade soa
-                // suave do começo ao fim.
                 val curvedFraction = linearFraction * linearFraction
-                player.volume = fromVolume + (targetVolume - fromVolume) * curvedFraction
+                baseVolume = fromVolume + (targetVolume - fromVolume) * curvedFraction
+                applyVolume()
                 delay(delayTime)
             }
-            player.volume = targetVolume
+            baseVolume = targetVolume
+            applyVolume()
         }
     }
 
     /** Baixa o volume progressivamente enquanto o deck continua tocando (usado no crossfade de saída). */
-    fun fadeOutInBackground(durationMs: Long) {
+    fun fadeOutInBackground(durationMs: Long, isDrastic: Boolean = false) {
         fadeOutJob?.cancel()
+        val startVolume = baseVolume
         fadeOutJob = scope.launch {
-            val steps = 50
+            val steps = 25
             val delayTime = (durationMs / steps).coerceAtLeast(1L)
             for (i in steps downTo 0) {
                 if (!isActive) break
-                player.volume = i.toFloat() / steps
+                val linearProgress = i.toFloat() / steps
+
+                val curve = if (isDrastic) {
+                    Math.pow(linearProgress.toDouble(), 3.0).toFloat()
+                } else {
+                    linearProgress * linearProgress
+                }
+
+                baseVolume = startVolume * curve
+                applyVolume()
                 delay(delayTime)
             }
+            player.pause()
+            player.clearMediaItems()
         }
     }
 
     fun setVolumeImmediate(volume: Float) {
         cancelFades()
-        player.volume = volume
+        baseVolume = volume
+        applyVolume()
     }
 
     fun stopAndClear() {

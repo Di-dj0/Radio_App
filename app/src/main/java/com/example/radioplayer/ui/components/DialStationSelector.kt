@@ -1,15 +1,16 @@
 package com.example.radioplayer.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,11 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,12 +55,10 @@ import kotlinx.coroutines.delay
 fun DialStationSelector(
     stations: List<RadioStationSummary>,
     accentColor: Color,
+    gameFont: FontFamily? = null,
     onStationSelected: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(
             modifier = Modifier
@@ -67,9 +68,7 @@ fun DialStationSelector(
             val n = stations.size
             if (n == 0) return@BoxWithConstraints
 
-            val itemHeight = 76.dp
-            val viewportHeightPx = with(density) { maxHeight.toPx() }
-            val itemHeightPx = with(density) { itemHeight.toPx() }
+            val itemHeight = 82.dp
             val verticalPadding = ((maxHeight - itemHeight) / 2).coerceAtLeast(0.dp)
 
             val virtualCount = n * 10_000
@@ -117,19 +116,16 @@ fun DialStationSelector(
 
                     val scale by animateFloatAsState(if (isCentered) 1.15f else 0.9f, label = "dialItemScale")
                     val itemAlpha by animateFloatAsState(if (isCentered) 1.0f else 0.45f, label = "dialItemAlpha")
-
-                    val stationBitmap = remember(station.iconPath) {
-                        try {
-                            context.assets.open(station.iconPath).use { BitmapFactory.decodeStream(it) }.asImageBitmap()
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
+                    val stationBitmap = rememberAssetBitmap(station.iconPath)
 
                     Row(
                         modifier = Modifier
                             .height(itemHeight)
                             .fillMaxWidth()
+                            .clickable {
+                                onStationSelected(station.id)
+                                onDismiss()
+                            }
                             .padding(horizontal = 32.dp)
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .alpha(itemAlpha),
@@ -138,13 +134,13 @@ fun DialStationSelector(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF1A1A1A))
                                 .border(
                                     width = if (isCentered) 3.dp else 1.dp,
                                     color = if (isCentered) accentColor else Color.White.copy(alpha = 0.3f),
-                                    shape = CircleShape
+                                    shape = RoundedCornerShape(14.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -152,20 +148,30 @@ fun DialStationSelector(
                                 Image(
                                     bitmap = stationBitmap,
                                     contentDescription = station.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(5.dp)
                                 )
                             } else {
                                 Text(text = station.name.take(2).uppercase(), color = Color.White, fontSize = 14.sp)
                             }
                         }
 
-                        Text(
-                            text = station.name,
-                            color = if (isCentered) accentColor else Color.White,
-                            fontSize = if (isCentered) 20.sp else 16.sp,
-                            fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Normal
-                        )
+                        Column {
+                            Text(
+                                text = station.name,
+                                color = if (isCentered) accentColor else Color.White,
+                                fontSize = if (isCentered) 20.sp else 16.sp,
+                                fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Normal,
+                                fontFamily = gameFont ?: FontFamily.Default
+                            )
+                            Text(
+                                text = station.frequency,
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }
@@ -178,6 +184,22 @@ fun DialStationSelector(
                     .height(itemHeight)
                     .border(width = 2.dp, color = accentColor.copy(alpha = 0.5f))
             )
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.6f))
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Fechar",
+                    tint = Color.White
+                )
+            }
         }
     }
 }

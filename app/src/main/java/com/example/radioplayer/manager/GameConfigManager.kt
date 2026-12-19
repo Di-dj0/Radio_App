@@ -18,6 +18,8 @@ import java.io.IOException
  */
 object GameConfigManager {
 
+    const val DEFAULT_GAME_FOLDER = "GTA San Andreas"
+
     fun getAvailableGames(context: Context): List<String> {
         val assetManager = context.assets
         val rootItems = try {
@@ -26,6 +28,12 @@ object GameConfigManager {
             emptyArray()
         }
         return rootItems.filter { item -> isGameFolder(context, item) }.sorted()
+    }
+
+    fun getDefaultGameFolder(availableGames: List<String>): String {
+        return availableGames.firstOrNull { it.equals(DEFAULT_GAME_FOLDER, ignoreCase = true) }
+            ?: availableGames.firstOrNull()
+            ?: DEFAULT_GAME_FOLDER
     }
 
     private fun isGameFolder(context: Context, folderName: String): Boolean {

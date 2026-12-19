@@ -13,8 +13,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.radioplayer.manager.GameConfigManager
-import com.example.radioplayer.manager.RadioPlaybackManager
 import com.example.radioplayer.manager.RadioStationFactory
+import com.example.radioplayer.manager.StationPlaylistManager
 import com.example.radioplayer.models.AudioTrack
 import com.example.radioplayer.models.RadioStation
 import com.example.radioplayer.player.ArtworkProvider
@@ -32,26 +32,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 
-/**
- * Ponto de entrada Android (MediaSessionService). Depois do refactor, essa
- * classe só faz "orquestração": liga os componentes da camada `player`
- * (DualDeckEngine, StaticNoiseEngine, CrossfadeScheduler, ArtworkProvider,
- * MediaItemFactory) e o RadioPlaybackManager, e reage a eventos do Android
- * (ciclo de vida do Service, callbacks de MediaSession, listeners do
- * ExoPlayer). Toda a lógica de "como" fazer fade, crossfade, static, etc.
- * mora nas classes dedicadas.
- */
 class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeListener {
 
     private lateinit var dualDeck: DualDeckEngine
     private lateinit var staticEngine: StaticNoiseEngine
     private lateinit var artworkProvider: ArtworkProvider
     private lateinit var crossfadeScheduler: CrossfadeScheduler
+    private lateinit var exoOverlay: ExoPlayer // ✨ Player secundário exclusivo para vozes de Intro e Outro simultâneas
 
     private var mediaSession: MediaSession? = null
-    private var playbackManager: RadioPlaybackManager? = null
+    private var playbackManager: StationPlaylistManager? = null
     private val serviceScope = CoroutineScope(Dispatchers.Main + Job())
 
     private var isFirstTrackOfStation = false
@@ -61,24 +52,29 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
     private var currentGameFolder: String = ""
     private var isDjFollowingAd = false
     private var isPreparingTrack = false
+    private var hasStartedRadio = false
+    private var currentTrack: AudioTrack? = null
 
     private val specialBlendAfterAdMs = 2000L
 
     override fun onCreate() {
         super.onCreate()
 
-        val exoA = ExoPlayer.Builder(this).build().apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-            setHandleAudioBecomingNoisy(true)
-        }
-        val exoB = ExoPlayer.Builder(this).build().apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-            setHandleAudioBecomingNoisy(true)
-        }
-        val exoStatic = ExoPlayer.Builder(this).build()
+        val exoA = buildRadioPlayer(repeatOff = true)
+        val exoB = buildRadioPlayer(repeatOff = true)
+        val exoStatic = buildRadioPlayer(repeatOff = false)
+        exoOverlay = buildRadioPlayer(repeatOff = false)
 
         dualDeck = DualDeckEngine(exoA, exoB, serviceScope)
         staticEngine = StaticNoiseEngine(exoStatic, serviceScope)
+
+        staticEngine.onStaticVolumeChanged = { currentStaticVolume ->
+            // O ruído é avaliado até o limite de 75% (0.75). A música cai no máximo até 50% (escala 0.5).
+            val clampedStatic = currentStaticVolume.coerceIn(0f, 0.75f)
+            val musicVolumeScale = 1.0f - (clampedStatic / 0.75f) * 0.5f
+            dualDeck.setStaticVolumeScale(musicVolumeScale)
+        }
+
         artworkProvider = ArtworkProvider(assets)
         crossfadeScheduler = CrossfadeScheduler(serviceScope, { playbackManager }, this)
 
@@ -96,22 +92,26 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
             .build()
 
         val availableGames = GameConfigManager.getAvailableGames(this)
-        currentGameFolder = availableGames.firstOrNull() ?: "GTA San Andreas"
+        currentGameFolder = GameConfigManager.getDefaultGameFolder(availableGames)
 
-        // Toca o estático imediatamente (não depende de nenhuma estação
-        // carregada) enquanto a estação padrão é montada em background.
-        playInitialStatic()
         crossfadeScheduler.start()
-        staticEngine.start("$currentGameFolder/general/ruido.mp3")
         loadInitialStation()
     }
 
-    /**
-     * Escolhe o ID da estação padrão (k-dst se existir, senão a primeira)
-     * olhando só os NOMES das pastas — nunca monta as estações inteiras
-     * (nada de ler música/dj_talks/ads nem sondar duração de áudio) só pra
-     * decidir qual estação tocar primeiro.
-     */
+    private fun buildRadioPlayer(repeatOff: Boolean): ExoPlayer {
+        return ExoPlayer.Builder(this).build().apply {
+            if (repeatOff) repeatMode = Player.REPEAT_MODE_OFF
+            setHandleAudioBecomingNoisy(true)
+        }
+    }
+
+    private fun ensureStaticStarted(gameFolder: String = currentGameFolder) {
+        if (!hasStartedRadio) {
+            hasStartedRadio = true
+            staticEngine.start("$gameFolder/general/ruido.mp3")
+        }
+    }
+
     private fun pickDefaultStationId(gameFolder: String): String? {
         val folderIds = RadioStationFactory.listStationFolderIds(this, gameFolder)
         return folderIds.firstOrNull { it == "k-dst" } ?: folderIds.firstOrNull()
@@ -125,21 +125,21 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
                 withContext(Dispatchers.IO) { RadioStationFactory.createFromAssets(this@RadioMediaService, gameFolder, it) }
             }
             if (station != null && gameFolder == currentGameFolder) {
-                playbackManager = RadioPlaybackManager(station)
+                playbackManager = StationPlaylistManager.create(gameFolder, station)
                 isFirstTrackOfStation = true
             }
         }
     }
 
-    // ---------------------------------------------------------------------
-    // ExoPlayer listener (por deck)
-    // ---------------------------------------------------------------------
-
     private fun createPlayerListener(deck: PlaybackDeck): Player.Listener {
         return object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && deck == dualDeck.duckedDeck) {
-                    dualDeck.rampDuckedDeckToFull()
+                if (playbackState == Player.STATE_ENDED && dualDeck.duckedDeck != null) {
+                    if (deck != dualDeck.duckedDeck) {
+                        dualDeck.rampDuckedDeckToFull()
+                    } else {
+                        dualDeck.clearDucking()
+                    }
                 }
 
                 if (deck != dualDeck.activeDeck) return
@@ -158,6 +158,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
 
                 if (!isPlaying) {
                     dualDeck.otherDeck().player.pause()
+                    if (exoOverlay.isPlaying) exoOverlay.pause()
                     staticEngine.pause()
                 } else {
                     staticEngine.resumeIfEnabled()
@@ -212,47 +213,26 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Static (ruído estático inicial, antes de sintonizar qualquer estação)
-    // ---------------------------------------------------------------------
-
-    private fun playInitialStatic() {
-        val uri = assetUri("$currentGameFolder/general/ruido.mp3")
-        val metadata = MediaMetadata.Builder()
-            .setTitle("Estação não sintonizada")
-            .setArtist("Ruído Estático")
-            .setSubtitle("---")
-            .build()
-
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaId("general_static")
-            .setMediaMetadata(metadata)
-            .build()
-
-        val deck = dualDeck.activeDeck
-        deck.player.repeatMode = Player.REPEAT_MODE_ONE
-        deck.player.volume = 0.125f
-        deck.player.setMediaItem(mediaItem)
-        deck.player.prepare()
-        deck.player.play()
-    }
-
-    // ---------------------------------------------------------------------
-    // RadioSessionActions (comandos vindos do MediaSession/ViewModel)
-    // ---------------------------------------------------------------------
-
     override fun onSwitchStation(stationId: String) {
+        ensureStaticStarted()
         pendingStationId = stationId
         pendingGameFolder = null
         triggerTuningTransition()
     }
 
     override fun onSwitchGame(gameFolder: String) {
-        if (gameFolder == currentGameFolder) return
+        if (gameFolder == currentGameFolder && hasStartedRadio) return
+        ensureStaticStarted(gameFolder)
         pendingGameFolder = gameFolder
         pendingStationId = null
-        triggerTuningTransition()
+        triggerTuningTransition(gameFolder)
+    }
+
+    override fun onTuneStation(gameFolder: String, stationId: String) {
+        ensureStaticStarted(gameFolder)
+        pendingGameFolder = gameFolder
+        pendingStationId = stationId
+        triggerTuningTransition(gameFolder)
     }
 
     override fun onSkipNext() {
@@ -266,29 +246,27 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
     }
 
     override fun onSetStaticVolume(volume: Float) {
-        staticEngine.setBaseVolume(volume)
+        staticEngine.setIntensityCeiling(volume)
     }
 
-    // ---------------------------------------------------------------------
-    // Sintonização (troca de estação/jogo)
-    // ---------------------------------------------------------------------
-
-    private fun triggerTuningTransition() {
+    private fun triggerTuningTransition(tuningGameFolder: String = currentGameFolder) {
         isTuningTransition = true
         isDjFollowingAd = false
+        currentTrack = null
         dualDeck.clearDucking()
         dualDeck.hardStopBoth()
+        exoOverlay.stop() // Interrompe qualquer voz pendente ao trocar de estação
 
-        dualDeck.deckA.player.volume = 0.15f
-        dualDeck.deckB.player.volume = 0.15f
+        dualDeck.deckA.setVolumeImmediate(0.15f)
+        dualDeck.deckB.setVolumeImmediate(0.15f)
 
-        playTuningEffects()
+        playTuningEffects(tuningGameFolder)
     }
 
-    private fun playTuningEffects() {
+    private fun playTuningEffects(tuningGameFolder: String) {
         val fxSequence = listOf(
-            "$currentGameFolder/general/sintonizando1.mp3",
-            "$currentGameFolder/general/sintonizando2.mp3"
+            "$tuningGameFolder/general/sintonizando1.mp3",
+            "$tuningGameFolder/general/sintonizando2.mp3"
         ).shuffled()
 
         val mediaItems = fxSequence.mapIndexed { index, path ->
@@ -311,19 +289,6 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         deck.player.play()
     }
 
-    /**
-     * Carrega a estação pendente (destino de uma troca de estação/jogo) de
-     * forma assíncrona. O trabalho pesado de IO — listar pastas de estação,
-     * abrir station_info.json, enumerar música/dj_talks/jingles/ads e sondar
-     * duração de cada dj_talk — roda em Dispatchers.IO; só a promoção final
-     * do RadioPlaybackManager e o playNextTrack() voltam pra Main, que é
-     * onde o ExoPlayer precisa ser mexido.
-     *
-     * Isso também garante que, enquanto o efeito de sintonização toca, só a
-     * estação de destino é carregada na memória — a estação antiga (e o jogo
-     * antigo inteiro, se for troca de jogo) fica sem referência assim que
-     * playbackManager é substituído, e vira lixo pro GC coletar.
-     */
     private fun startPendingStation() {
         val targetGameFolder = pendingGameFolder ?: currentGameFolder
         val requestedStationId = pendingStationId
@@ -341,24 +306,22 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
 
             if (newStation != null) {
                 currentGameFolder = targetGameFolder
-                playbackManager = RadioPlaybackManager(newStation)
+                playbackManager = StationPlaylistManager.create(targetGameFolder, newStation)
+
                 isFirstTrackOfStation = true
                 playNextTrack()
             }
         }
     }
 
-    // ---------------------------------------------------------------------
-    // CrossfadeListener (chamado pelo CrossfadeScheduler)
-    // ---------------------------------------------------------------------
-
+    // --- CrossfadeListener Implementation ---
     override fun activeDeck(): PlaybackDeck = dualDeck.activeDeck
     override fun isTuningTransition(): Boolean = isTuningTransition
     override fun isDjFollowingAd(): Boolean = isDjFollowingAd
 
-    override fun onFadeOutAndAdvance(durationMs: Long) {
-        dualDeck.activeDeck.fadeOutInBackground(durationMs)
-        playNextTrack()
+    override fun onFadeOutAndAdvance(durationMs: Long, isDrastic: Boolean) {
+        dualDeck.activeDeck.fadeOutInBackground(durationMs, isDrastic)
+        playNextTrack(specialFadeInOverrideMs = durationMs)
     }
 
     override fun onAdvance() {
@@ -374,7 +337,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
     }
 
     override fun onAdToSpecialBlend(timeLeft: Long) {
-        if (timeLeft in 1..specialBlendAfterAdMs && timeLeft > specialBlendAfterAdMs - 500) {
+        if (timeLeft in 1..specialBlendAfterAdMs) {
             isDjFollowingAd = false
             playNextTrack(specialFadeInOverrideMs = specialBlendAfterAdMs)
         }
@@ -384,6 +347,21 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         dualDeck.activeDeck.fadeOutInBackground(durationMs)
         isTuningTransition = false
         startPendingStation()
+    }
+
+    override fun onPlayVoiceOverlay(filePath: String) {
+        try {
+            val mediaItem = MediaItem.Builder()
+                .setUri(assetUri(filePath))
+                .setMediaId("overlay_voice_${System.currentTimeMillis()}")
+                .build()
+            exoOverlay.setMediaItem(mediaItem)
+            exoOverlay.prepare()
+            exoOverlay.volume = 1.0f
+            exoOverlay.play()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun handleAdEnded() {
@@ -404,10 +382,6 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Reprodução da próxima faixa
-    // ---------------------------------------------------------------------
-
     fun playNextTrack(
         isManualSkip: Boolean = false,
         specialFadeInOverrideMs: Long? = null,
@@ -417,8 +391,11 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         isPreparingTrack = true
 
         try {
+            exoOverlay.stop() // Para qualquer voz residual do overlay ao avançar de faixa
+            isDjFollowingAd = false
             val manager = playbackManager ?: return
             val nextTrack: AudioTrack = manager.getNextTrack()
+            currentTrack = nextTrack
             val station = manager.station
 
             if (isManualSkip) {
@@ -451,16 +428,13 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         }
     }
 
-    // ---------------------------------------------------------------------
-    // MediaSession plumbing
-    // ---------------------------------------------------------------------
+    override fun currentTrack(): AudioTrack? = currentTrack
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     @OptIn(UnstableApi::class)
     private fun getForwardingPlayer(player: ExoPlayer): ForwardingPlayer {
         return object : ForwardingPlayer(player) {
-
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -477,6 +451,15 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
             override fun seekToNextMediaItem() {
                 onSkipNext()
             }
+
+            override fun play() {
+                if (currentTrack == null && !isTuningTransition && playbackManager != null) {
+                    ensureStaticStarted()
+                    playNextTrack()
+                } else {
+                    super.play()
+                }
+            }
         }
     }
 
@@ -485,6 +468,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         dualDeck.deckA.player.stop()
         dualDeck.deckB.player.stop()
         staticEngine.stop()
+        exoOverlay.stop()
         stopSelf()
     }
 
@@ -493,6 +477,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         serviceScope.cancel()
         dualDeck.release()
         staticEngine.release()
+        exoOverlay.release()
         mediaSession?.release()
         super.onDestroy()
     }

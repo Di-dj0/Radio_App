@@ -11,5 +11,6 @@ data class RadioStation(
     val jingles: List<AudioTrack>,
     val ads: List<AudioTrack>,
     val newsTemplate: AudioTrack? = null,
+    val newsTracks: List<AudioTrack> = emptyList(),
     val radioHellos: List<AudioTrack> = emptyList()
 )

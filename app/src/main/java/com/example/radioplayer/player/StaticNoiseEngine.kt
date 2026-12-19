@@ -11,25 +11,29 @@ import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
- * Responsabilidade única: tocar o ruído estático de fundo em loop e simular
- * os "crepitares" aleatórios de volume. Antes essa lógica (playerStatic,
- * staticCrackleJob, staticBaseVolume, startStaticCrackleEffect,
- * fadeStaticVolume, setStaticEnabled) estava espalhada dentro do
- * RadioMediaService, misturada com a lógica dos decks de música.
+ * Motor responsável por gerir o ruído estático em loop, o efeito de crepitar
+ * aleatório e respeitar a intensidade máxima definida pelo utilizador (teto de 0 a 1).
  */
 class StaticNoiseEngine(
     private val player: ExoPlayer,
     private val scope: CoroutineScope
 ) {
     private var crackleJob: Job? = null
-    var baseVolume: Float = 0.06f
+    private var toggleJob: Job? = null
+
+    // ✨ Intensidade máxima (teto) definida pelo seletor. Inicia em 75% (0.75f)
+    var intensityCeiling: Float = 0.75f
         private set
+
     var isEnabled: Boolean = true
         private set
 
+    // Callback para notificar o sistema de áudio e aplicar o ducking na música
+    var onStaticVolumeChanged: ((Float) -> Unit)? = null
+
     init {
         player.repeatMode = Player.REPEAT_MODE_ONE
-        player.volume = baseVolume
+        player.volume = intensityCeiling * 0.3f
     }
 
     fun start(ruidoAssetPath: String) {
@@ -40,7 +44,11 @@ class StaticNoiseEngine(
 
         player.setMediaItem(mediaItem)
         player.prepare()
-        player.volume = baseVolume
+
+        val initialVol = intensityCeiling * 0.3f
+        player.volume = initialVol
+        onStaticVolumeChanged?.invoke(intensityCeiling)
+
         player.play()
         startCrackleEffect()
     }
@@ -49,17 +57,25 @@ class StaticNoiseEngine(
         crackleJob?.cancel()
         crackleJob = scope.launch {
             while (isActive) {
-                val waitMs = Random.nextLong(4000L, 10000L)
+                // Intervalo dinâmico e orgânico para as rajadas de chiado
+                val waitMs = Random.nextLong(2500L, 7000L)
                 delay(waitMs)
 
-                val peakVolume = Random.nextFloat() * (0.55f - 0.30f) + 0.30f
+                if (intensityCeiling <= 0f) continue
+
+                val baseLevel = intensityCeiling * 0.2f
+                val maxDelta = (intensityCeiling * 0.5f - baseLevel).coerceAtLeast(0f)
+                val peakVolume = baseLevel + Random.nextFloat() * maxDelta
+
                 val riseMs = Random.nextLong(150L, 300L)
                 val fallMs = Random.nextLong(300L, 500L)
                 val holdMs = if (Random.nextFloat() < 0.30f) Random.nextLong(100L, 250L) else 0L
 
-                fadeVolume(from = baseVolume, to = peakVolume, durationMs = riseMs)
+                fadeVolumeTo(target = peakVolume, durationMs = riseMs)
                 if (holdMs > 0) delay(holdMs)
-                fadeVolume(from = peakVolume, to = baseVolume, durationMs = fallMs)
+
+                val targetBase = intensityCeiling * 0.3f
+                fadeVolumeTo(target = targetBase, durationMs = fallMs)
             }
         }
     }
@@ -80,35 +96,57 @@ class StaticNoiseEngine(
     fun setEnabled(enabled: Boolean) {
         if (enabled == isEnabled) return
         isEnabled = enabled
+        toggleJob?.cancel()
 
         if (enabled) {
             if (!player.isPlaying) player.play()
             if (!isCrackleJobActive()) startCrackleEffect()
-            scope.launch { fadeVolume(from = player.volume, to = baseVolume, durationMs = 500L) }
+            toggleJob = scope.launch { fadeVolumeTo(target = intensityCeiling * 0.3f, durationMs = 500L) }
         } else {
             crackleJob?.cancel()
-            scope.launch {
-                fadeVolume(from = player.volume, to = 0f, durationMs = 500L)
+            toggleJob = scope.launch {
+                fadeVolumeTo(target = 0f, durationMs = 500L)
                 player.pause()
             }
         }
     }
 
-    fun setBaseVolume(newVolume: Float) {
-        baseVolume = newVolume
-        player.volume = newVolume * 0.3f
+    /**
+     * Atualiza o limite máximo (teto) do ruído com base no seletor do utilizador (0.0 a 1.0).
+     */
+    fun setIntensityCeiling(newCeiling: Float) {
+        intensityCeiling = newCeiling.coerceIn(0f, 1f)
+
+        // Se a estática estiver ligada, ajusta o volume imediato do player proporcionalmente ao novo teto
+        if (isEnabled && intensityCeiling > 0f) {
+            player.volume = intensityCeiling * 0.3f
+        } else if (intensityCeiling == 0f) {
+            player.volume = 0f
+        }
+
+        // Notifica o sistema para recalcular o ducking da música imediatamente
+        onStaticVolumeChanged?.invoke(if (isEnabled) intensityCeiling else 0f)
     }
 
-    private suspend fun fadeVolume(from: Float, to: Float, durationMs: Long) {
-        val steps = 20
+    private suspend fun fadeVolumeTo(target: Float, durationMs: Long) {
+        val startVol = player.volume
+        val steps = 15
         val stepDelay = (durationMs / steps).coerceAtLeast(1L)
-        for (i in 0..steps) {
+        for (i in 1..steps) {
             if (!scope.isActive) return
             val fraction = i.toFloat() / steps
-            player.volume = from + (to - from) * fraction
+            val currentVol = startVol + (target - startVol) * fraction
+            player.volume = currentVol
+
+            // Relata a intensidade normalizada atual para sincronizar o ducking da música
+            val normalized = (currentVol / 0.3f).coerceIn(0f, 1f)
+            onStaticVolumeChanged?.invoke(normalized)
+
             delay(stepDelay)
         }
-        player.volume = to
+        player.volume = target
+        val finalNormalized = if (isEnabled) (target / 0.3f).coerceIn(0f, 1f) else 0f
+        onStaticVolumeChanged?.invoke(finalNormalized)
     }
 
     fun stop() {

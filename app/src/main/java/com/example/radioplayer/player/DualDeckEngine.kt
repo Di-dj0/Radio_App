@@ -1,6 +1,7 @@
 package com.example.radioplayer.player
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.radioplayer.models.AudioTrack
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,11 @@ class DualDeckEngine(
         duckedDeck = null
     }
 
+    fun setStaticVolumeScale(scale: Float) {
+        deckA.setVolumeScale(scale)
+        deckB.setVolumeScale(scale)
+    }
+
     /**
      * Envia os MediaItems pro deck inativo, aplica a estratégia de fade-in
      * correta de acordo com o tipo da faixa, inicia a reprodução e promove
@@ -48,6 +54,7 @@ class DualDeckEngine(
     ): PlaybackDeck {
         val nextDeck = otherDeck()
         nextDeck.cancelFadeOut()
+        nextDeck.player.repeatMode = Player.REPEAT_MODE_OFF
 
         nextDeck.player.setMediaItems(mediaItems)
         nextDeck.player.prepare()
@@ -68,15 +75,14 @@ class DualDeckEngine(
     ) {
         when {
             track.isNoFadeType -> {
-                deck.cancelFades()
-                deck.player.volume = NEWS_AND_HELLO_VOLUME
+                deck.setVolumeImmediate(NEWS_AND_HELLO_VOLUME)
             }
             track.isJingleTrack -> {
-                deck.player.volume = 0.0f
+                deck.setVolumeImmediate(0.0f)
                 deck.fadeIn(1500L)
             }
             track.isMusicTrack || (isFirstTrackOfStation && !track.isDjTalkTrack) -> {
-                deck.player.volume = 0.0f
+                deck.setVolumeImmediate(0.0f)
                 val musicFadeInMs = specialFadeInOverrideMs ?: (if (track.isSpecialTrack) 1000L else 4000L)
                 if (duckToHalfVolume && !track.isSpecialTrack) {
                     duckedDeck = deck
@@ -86,8 +92,7 @@ class DualDeckEngine(
                 }
             }
             else -> {
-                deck.cancelFades()
-                deck.player.volume = 1.0f
+                deck.setVolumeImmediate(1.0f)
             }
         }
     }

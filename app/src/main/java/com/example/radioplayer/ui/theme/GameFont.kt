@@ -39,11 +39,14 @@ fun rememberGameFont(context: android.content.Context, fontAssetPath: String?): 
 
         val loaded = withContext(Dispatchers.IO) {
             try {
-                val tempFile = File.createTempFile("gamefont", fontAssetPath.substringAfterLast("."), context.cacheDir)
-                context.assets.open(fontAssetPath).use { input ->
-                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                val ext = fontAssetPath.substringAfterLast(".", "ttf")
+                val cachedFile = File(context.cacheDir, "font_${fontAssetPath.hashCode()}.$ext")
+                if (!cachedFile.exists()) {
+                    context.assets.open(fontAssetPath).use { input ->
+                        cachedFile.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
-                FontFamily(Font(tempFile))
+                FontFamily(Font(cachedFile))
             } catch (e: Exception) {
                 null
             }

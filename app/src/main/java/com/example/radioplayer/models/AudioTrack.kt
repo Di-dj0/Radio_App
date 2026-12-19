@@ -2,13 +2,7 @@ package com.example.radioplayer.models
 
 /**
  * Representa uma única faixa de áudio reproduzível (ou um "molde" de faixa
- * segmentada, no caso de músicas especiais estilo GTA ou blocos de notícia
- * estilo Fallout).
- *
- * As propriedades de classificação (isMusicTrack, isJingleTrack, etc.) centralizam
- * num único lugar a lógica de "que tipo de áudio é esse", que antes estava
- * espalhada pelo RadioMediaService inteiro como checagens de string soltas
- * (mediaId.contains("_dj_"), filePath.contains("/music/"), etc.).
+ * segmentada, no caso de músicas especiais estilo GTA ou blocos de notícia).
  */
 data class AudioTrack(
     val id: String,
@@ -20,24 +14,31 @@ data class AudioTrack(
     val introOptions: List<String>? = null,
     val midSegments: List<String>? = null,
     val outroOptions: List<String>? = null,
+    // true para GTA V, onde intro e outro tocam em overlay sobre mid_0 ao invés de sequência linear
+    val isOverlayTrack: Boolean = false,
+    val outroTrack: AudioTrack? = null,
+    val introDelayMs: Long = 0L,
+    val outroStartDelayMs: Long = 0L,
+
     // --- Bloco de notícias estilo Fallout (pasta news/) ---
     val newsIntroOptions: List<String>? = null,
     val newsItemOptions: List<String>? = null,
     val newsTransitionOptions: List<String>? = null,
-    val newsEndingOptions: List<String>? = null, // pool combinado de "ending" + "sponsor"
+    val newsEndingOptions: List<String>? = null,
     val newsOutroOptions: List<String>? = null
 ) {
     companion object {
-        /** DJ_talks acima deste limite não são elegíveis pra blend/crossfade
-         * (nem duckando sob música, nem servindo de DJ de transição) — tocam
-         * sozinhos, do início ao fim, sem fade em nenhuma ponta. */
         const val MAX_FADE_DJ_DURATION_MS = 9000L
     }
+
     val isSpecialTrack: Boolean
-        get() = introOptions != null && outroOptions != null
+        get() = (introOptions != null && outroOptions != null) || isOverlayTrack || outroTrack != null
 
     val isNewsBlock: Boolean
         get() = newsIntroOptions != null && newsOutroOptions != null
+
+    val isNewsTrack: Boolean
+        get() = type == AudioType.NEWS_BLOCK || isNewsBlock
 
     val hasSegments: Boolean
         get() = isNewsBlock || isSpecialTrack || !midSegments.isNullOrEmpty() || !introOptions.isNullOrEmpty()
@@ -60,7 +61,6 @@ data class AudioTrack(
     val isRadioHelloTrack: Boolean
         get() = type == AudioType.RADIO_HELLO || filePath.contains("/radio_hello/") || id.contains("radiohello")
 
-    /** Faixas que devem tocar sem fade-in (sobem direto pro volume final). */
     val isNoFadeType: Boolean
         get() = isNewsBlock || isRadioHelloTrack
 }

@@ -4,15 +4,6 @@ import android.content.res.AssetManager
 import com.example.radioplayer.models.AudioTrack
 import com.example.radioplayer.models.AudioType
 
-/**
- * Responsabilidade única: montar os tipos de AudioTrack "compostos" — músicas
- * especiais estilo GTA (intro/mid/outro), blocos de notícia estilo Fallout e
- * os clipes de identificação de rádio (radio_hello).
- *
- * Extraído do RadioStationFactory, que antes concentrava tanto a leitura de
- * assets "simples" (música, dj_talks, jingles, ads) quanto essa montagem mais
- * elaborada no mesmo arquivo.
- */
 object SpecialTrackBuilder {
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "m4a", "aac")
@@ -21,66 +12,66 @@ object SpecialTrackBuilder {
         assetManager: AssetManager,
         idPrefix: String,
         basePath: String,
-        folderName: String
+        folderName: String,
+        isOverlayTrack: Boolean = false
     ): AudioTrack? {
         val folderPath = "$basePath/music/$folderName"
-        val files = assetManager.list(folderPath) ?: return null
-        if (files.isEmpty()) return null
+        val files = (assetManager.list(folderPath) ?: emptyArray()).sorted()
 
-        val introFiles = files.filter { fileName ->
-            val lower = fileName.lowercase()
-            lower.contains("intro") && lower.substringAfterLast(".", "") in AUDIO_EXTENSIONS
-        }.sorted()
+        val introList = mutableListOf<String>()
+        val midList = mutableListOf<String>()
+        val outroList = mutableListOf<String>()
 
-        val midFiles = files.filter { fileName ->
-            val lower = fileName.lowercase()
-            lower.contains("mid") && lower.substringAfterLast(".", "") in AUDIO_EXTENSIONS
-        }.sorted()
-
-        val outroFiles = files.filter { fileName ->
-            val lower = fileName.lowercase()
-            lower.contains("outro") && lower.substringAfterLast(".", "") in AUDIO_EXTENSIONS
-        }.sorted()
-
-        // Validação estrita: precisa ter ao menos 1 intro, 1 mid E 1 outro
-        if (introFiles.isEmpty() || midFiles.isEmpty() || outroFiles.isEmpty()) {
-            println("Aviso: pasta de música especial '$folderName' precisa ter arquivos intro_X, mid_X e outro_X. Ignorando track incompleta.")
-            return null
+        for (fileName in files) {
+            val extension = fileName.substringAfterLast(".", "").lowercase()
+            if (extension in AUDIO_EXTENSIONS) {
+                val fullPath = "$folderPath/$fileName"
+                val lowerName = fileName.lowercase()
+                when {
+                    lowerName.startsWith("intro") -> introList.add(fullPath)
+                    lowerName.startsWith("mid") -> midList.add(fullPath)
+                    lowerName.startsWith("outro") -> outroList.add(fullPath)
+                }
+            }
         }
 
-        val trackId = "${idPrefix}_music_${folderName.replace(" ", "_")}"
+        if (midList.isEmpty()) return null
 
         return AudioTrack(
-            id = trackId,
+            id = "${idPrefix}_special_$folderName",
             title = folderName,
-            filePath = "$folderPath/${midFiles.first()}", // Fallback/referência
+            filePath = midList.first(),
             type = AudioType.MUSIC,
-            introOptions = introFiles.map { "$folderPath/$it" },
-            midSegments = midFiles.map { "$folderPath/$it" },
-            outroOptions = outroFiles.map { "$folderPath/$it" }
+            introOptions = introList.takeIf { it.isNotEmpty() },
+            midSegments = midList,
+            outroOptions = outroList.takeIf { it.isNotEmpty() },
+            isOverlayTrack = isOverlayTrack
         )
     }
 
     fun buildNewsTemplate(assetManager: AssetManager, idPrefix: String, basePath: String): AudioTrack? {
         val newsPath = "$basePath/news"
-        val files = assetManager.list(newsPath) ?: emptyArray()
+        val files = (assetManager.list(newsPath) ?: emptyArray())
+            .filter { it.substringAfterLast(".", "").lowercase() in AUDIO_EXTENSIONS }
+            .sorted()
         if (files.isEmpty()) return null
 
-        val introFiles = files.filter { it.contains("intro", ignoreCase = true) }.sorted()
-        val outroFiles = files.filter { it.contains("outro", ignoreCase = true) }.sorted()
-        val transitionFiles = files.filter { it.contains("transition", ignoreCase = true) }.sorted()
-        val sponsorFiles = files.filter { it.contains("sponsor", ignoreCase = true) }.sorted()
-        val endingFiles = files.filter { it.contains("ending", ignoreCase = true) }.sorted()
+        val introFiles = files.filter { it.contains("intro", ignoreCase = true) }
+        val outroFiles = files.filter { it.contains("outro", ignoreCase = true) }
+        val transitionFiles = files.filter { it.contains("transition", ignoreCase = true) }
+        val sponsorFiles = files.filter { it.contains("sponsor", ignoreCase = true) }
+        val endingFiles = files.filter { it.contains("ending", ignoreCase = true) }
 
         val newsItemFiles = files.filter { fileName ->
             val lower = fileName.lowercase()
-            lower.contains("news") || (!lower.contains("intro") &&
+            lower.contains("news") || (
+                !lower.contains("intro") &&
                     !lower.contains("outro") &&
                     !lower.contains("transition") &&
                     !lower.contains("sponsor") &&
-                    !lower.contains("ending") &&
-                    lower.substringAfterLast(".", "") in AUDIO_EXTENSIONS)
-        }.sorted()
+                    !lower.contains("ending")
+                )
+        }
 
         if (introFiles.isEmpty() || outroFiles.isEmpty() || newsItemFiles.isEmpty()) return null
 
@@ -99,7 +90,9 @@ object SpecialTrackBuilder {
 
     fun buildRadioHellos(assetManager: AssetManager, idPrefix: String, basePath: String): List<AudioTrack> {
         val helloPath = "$basePath/radio_hello"
-        val files = assetManager.list(helloPath) ?: emptyArray()
+        val files = (assetManager.list(helloPath) ?: emptyArray())
+            .filter { it.substringAfterLast(".", "").lowercase() in AUDIO_EXTENSIONS }
+            .sorted()
         return files.map { fileName ->
             AudioTrack(
                 id = "${idPrefix}_radiohello_$fileName",

@@ -12,7 +12,6 @@ object SegmentSequencer {
             buildGtaStyleSegments(track)
         }
 
-        // Fallback se a lista de segmentos ficou vazia
         if (segmentPaths.isEmpty() && track.filePath.isNotBlank()) {
             return listOf(track.filePath)
         }
@@ -54,21 +53,33 @@ object SegmentSequencer {
     private fun buildGtaStyleSegments(track: AudioTrack): List<String> {
         val segmentPaths = mutableListOf<String>()
 
-        val chosenIntro = track.introOptions
-            ?.filter { it.isNotBlank() }
-            ?.takeIf { it.isNotEmpty() }
-            ?.random()
-        if (chosenIntro != null) segmentPaths.add(chosenIntro)
+        if (track.isOverlayTrack) {
+            // No GTA V, intro e outro tocam em overlay; o deck principal toca apenas mid_0.
+            track.midSegments
+                ?.firstOrNull { it.isNotBlank() }
+                ?.let { segmentPaths.add(it) }
+        } else {
+            // No GTA San Andreas e Forza Horizon, intro -> mid -> outro tocam em sequência no deck.
+            track.introOptions
+                ?.filter { it.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() }
+                ?.random()
+                ?.let { segmentPaths.add(it) }
 
-        track.midSegments
-            ?.filter { it.isNotBlank() }
-            ?.let { midList -> segmentPaths.addAll(midList) }
+            track.midSegments
+                ?.filter { it.isNotBlank() }
+                ?.let { segmentPaths.addAll(it) }
 
-        val chosenOutro = track.outroOptions
-            ?.filter { it.isNotBlank() }
-            ?.takeIf { it.isNotEmpty() }
-            ?.random()
-        if (chosenOutro != null) segmentPaths.add(chosenOutro)
+            track.outroOptions
+                ?.filter { it.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() }
+                ?.random()
+                ?.let { segmentPaths.add(it) }
+        }
+
+        if (segmentPaths.isEmpty() && track.filePath.isNotBlank()) {
+            segmentPaths.add(track.filePath)
+        }
 
         return segmentPaths
     }

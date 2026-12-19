@@ -2,32 +2,53 @@ package com.example.radioplayer.viewmodel
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.example.radioplayer.manager.GameConfigManager
+import com.example.radioplayer.manager.RadioStationFactory
+import com.example.radioplayer.models.GameColors
+import com.example.radioplayer.models.RadioStationSummary
 import com.example.radioplayer.service.RadioMediaService
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.os.Bundle
-import androidx.media3.session.SessionCommand
-import com.example.radioplayer.models.RadioStationSummary
-import com.example.radioplayer.manager.GameConfigManager
-import com.example.radioplayer.manager.RadioStationFactory
-import com.example.radioplayer.models.GameColors
-import kotlinx.coroutines.flow.StateFlow
+
+data class GameUiBundle(
+    val summaries: List<RadioStationSummary> = emptyList(),
+    val fontPath: String? = null,
+    val colors: GameColors = GameColors()
+)
 
 class RadioViewModel : ViewModel() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private val controller: MediaController? get() = if (controllerFuture?.isDone == true) controllerFuture?.get() else null
+    private val controller: MediaController?
+        get() = if (controllerFuture?.isDone == true) controllerFuture?.get() else null
     private var appContext: Context? = null
+    private val configCache = mutableMapOf<String, GameUiBundle>()
+
+    private val _isAppLoading = MutableStateFlow(true)
+    val isAppLoading = _isAppLoading.asStateFlow()
+
+    private val _showMainMenu = MutableStateFlow(true)
+    val showMainMenu = _showMainMenu.asStateFlow()
+
+    private val _hasTunedOnce = MutableStateFlow(false)
+    val hasTunedOnce = _hasTunedOnce.asStateFlow()
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying = _isPlaying.asStateFlow()
@@ -41,6 +62,9 @@ class RadioViewModel : ViewModel() {
     private val _iconPath = MutableStateFlow<String?>(null)
     val iconPath = _iconPath.asStateFlow()
 
+    private val _frequency = MutableStateFlow("---")
+    val frequency = _frequency.asStateFlow()
+
     private val _availableStations = MutableStateFlow<List<RadioStationSummary>>(emptyList())
     val availableStations = _availableStations.asStateFlow()
 
@@ -50,8 +74,8 @@ class RadioViewModel : ViewModel() {
     private val _selectedGame = MutableStateFlow("")
     val selectedGame = _selectedGame.asStateFlow()
 
-    private val _frequency = MutableStateFlow("Sintonizando...")
-    val frequency = _frequency.asStateFlow()
+    private val _activeStationId = MutableStateFlow<String?>(null)
+    val activeStationId = _activeStationId.asStateFlow()
 
     private val _isStaticEnabled = MutableStateFlow(true)
     val isStaticEnabled = _isStaticEnabled.asStateFlow()
@@ -62,10 +86,30 @@ class RadioViewModel : ViewModel() {
     private val _gameColors = MutableStateFlow(GameColors())
     val gameColors = _gameColors.asStateFlow()
 
-    private val _staticVolume = MutableStateFlow(0.5f) // Range: 0.0f to 1.0f
+    private val _staticVolume = MutableStateFlow(0.75f)
     val staticVolume: StateFlow<Float> = _staticVolume.asStateFlow()
 
+    // --- Estado de pré-seleção no Menu Principal (independente do que está tocando) ---
+    private val _menuSelectedGame = MutableStateFlow("")
+    val menuSelectedGame = _menuSelectedGame.asStateFlow()
+
+    private val _menuSelectedStationId = MutableStateFlow<String?>(null)
+    val menuSelectedStationId = _menuSelectedStationId.asStateFlow()
+
+    private val _menuStations = MutableStateFlow<List<RadioStationSummary>>(emptyList())
+    val menuStations = _menuStations.asStateFlow()
+
+    private val _menuFontAssetPath = MutableStateFlow<String?>(null)
+    val menuFontAssetPath = _menuFontAssetPath.asStateFlow()
+
+    private val _menuColors = MutableStateFlow(GameColors())
+    val menuColors = _menuColors.asStateFlow()
+
+    private val _allGameColors = MutableStateFlow<Map<String, GameColors>>(emptyMap())
+    val allGameColors = _allGameColors.asStateFlow()
+
     fun initController(context: Context) {
+        if (appContext != null) return
         appContext = context.applicationContext
 
         val sessionToken = SessionToken(context, ComponentName(context, RadioMediaService::class.java))
@@ -76,50 +120,120 @@ class RadioViewModel : ViewModel() {
         }, MoreExecutors.directExecutor())
 
         viewModelScope.launch {
-            val games = withContext(Dispatchers.IO) { GameConfigManager.getAvailableGames(context) }
-            _availableGames.value = games
-            loadGameConfig(games.firstOrNull() ?: "")
+            coroutineScope {
+                val minSplash = async { delay(1100L) }
+                val games = withContext(Dispatchers.IO) { GameConfigManager.getAvailableGames(context) }
+                _availableGames.value = games
+
+                val colorsByGame = withContext(Dispatchers.IO) {
+                    games.associateWith { GameConfigManager.getGameColors(context, it) }
+                }
+                _allGameColors.value = colorsByGame
+
+                val defaultGame = if (games.isEmpty()) "" else GameConfigManager.getDefaultGameFolder(games)
+                val bundle = fetchGameBundle(context.applicationContext, defaultGame)
+                _selectedGame.value = defaultGame
+                _availableStations.value = bundle.summaries
+                _gameFontAssetPath.value = bundle.fontPath
+                _gameColors.value = bundle.colors
+
+                _menuSelectedGame.value = defaultGame
+                _menuStations.value = bundle.summaries
+                _menuFontAssetPath.value = bundle.fontPath
+                _menuColors.value = bundle.colors
+                val preferredId = if (defaultGame.equals(GameConfigManager.DEFAULT_GAME_FOLDER, ignoreCase = true)) {
+                    bundle.summaries.firstOrNull { it.id == "k-dst" }?.id
+                } else {
+                    null
+                }
+                _menuSelectedStationId.value = preferredId ?: bundle.summaries.firstOrNull()?.id
+
+                minSplash.await()
+            }
+            _isAppLoading.value = false
         }
     }
 
-    /**
-     * Carrega só os dados LEVES do jogo selecionado: resumo das estações
-     * (nome/ícone/frequência, sem faixas nem duração de áudio), fonte e
-     * cores. Toda a leitura de assets roda em Dispatchers.IO pra não travar
-     * a UI — antes essa troca listava e montava TODAS as estações completas
-     * do jogo de forma síncrona na main thread, o que causava a travada ao
-     * trocar de jogo (ex: Fallout -> GTA).
-     */
+    private suspend fun fetchGameBundle(ctx: Context, gameFolder: String): GameUiBundle {
+        if (gameFolder.isEmpty()) return GameUiBundle()
+        configCache[gameFolder]?.let { return it }
+
+        val bundle = withContext(Dispatchers.IO) {
+            GameUiBundle(
+                summaries = RadioStationFactory.getStationSummaries(ctx, gameFolder),
+                fontPath = GameConfigManager.getGameFontAssetPath(ctx, gameFolder),
+                colors = GameConfigManager.getGameColors(ctx, gameFolder)
+            )
+        }
+        configCache[gameFolder] = bundle
+        return bundle
+    }
+
     private fun loadGameConfig(gameFolder: String) {
         _selectedGame.value = gameFolder
         val ctx = appContext ?: return
 
-        if (gameFolder.isEmpty()) {
-            _availableStations.value = emptyList()
-            _gameFontAssetPath.value = null
-            _gameColors.value = GameColors()
-            return
+        viewModelScope.launch {
+            val bundle = fetchGameBundle(ctx, gameFolder)
+            if (_selectedGame.value != gameFolder) return@launch
+            _availableStations.value = bundle.summaries
+            _gameFontAssetPath.value = bundle.fontPath
+            _gameColors.value = bundle.colors
         }
+    }
+
+    fun selectMenuGame(gameFolder: String) {
+        _menuSelectedGame.value = gameFolder
+        val ctx = appContext ?: return
 
         viewModelScope.launch {
-            val (summaries, fontPath, colors) = withContext(Dispatchers.IO) {
-                Triple(
-                    RadioStationFactory.getStationSummaries(ctx, gameFolder),
-                    GameConfigManager.getGameFontAssetPath(ctx, gameFolder),
-                    GameConfigManager.getGameColors(ctx, gameFolder)
-                )
+            val bundle = fetchGameBundle(ctx, gameFolder)
+            if (_menuSelectedGame.value != gameFolder) return@launch
+            _menuStations.value = bundle.summaries
+            _menuFontAssetPath.value = bundle.fontPath
+            _menuColors.value = bundle.colors
+
+            val preferredId = if (gameFolder.equals(GameConfigManager.DEFAULT_GAME_FOLDER, ignoreCase = true)) {
+                bundle.summaries.firstOrNull { it.id == "k-dst" }?.id
+            } else {
+                null
             }
-            // Evita aplicar um resultado atrasado se o usuário já trocou de jogo de novo
-            if (_selectedGame.value != gameFolder) return@launch
-            _availableStations.value = summaries
-            _gameFontAssetPath.value = fontPath
-            _gameColors.value = colors
+            _menuSelectedStationId.value = preferredId ?: bundle.summaries.firstOrNull()?.id
         }
+    }
+
+    fun selectMenuStation(stationId: String) {
+        _menuSelectedStationId.value = stationId
+    }
+
+    fun tuneIn(gameFolder: String, stationId: String) {
+        loadGameConfig(gameFolder)
+        _activeStationId.value = stationId
+        _hasTunedOnce.value = true
+        _showMainMenu.value = false
+
+        val command = SessionCommand("TUNE_STATION", Bundle.EMPTY)
+        val args = Bundle().apply {
+            putString("GAME_FOLDER", gameFolder)
+            putString("STATION_ID", stationId)
+        }
+        controller?.sendCustomCommand(command, args)
+    }
+
+    fun openMainMenu() {
+        val current = _selectedGame.value
+        if (current.isNotEmpty() && current != _menuSelectedGame.value) {
+            selectMenuGame(current)
+        }
+        _showMainMenu.value = true
+    }
+
+    fun returnToPlayer() {
+        _showMainMenu.value = false
     }
 
     fun setStaticVolume(volume: Float) {
         _staticVolume.value = volume
-
         val command = SessionCommand("SET_STATIC_VOLUME", Bundle.EMPTY)
         val args = Bundle().apply { putFloat("VOLUME", volume) }
         controller?.sendCustomCommand(command, args)
@@ -129,22 +243,31 @@ class RadioViewModel : ViewModel() {
         val player = controller ?: return
 
         _isPlaying.value = player.isPlaying
-        _currentTrackTitle.value = player.mediaMetadata.title?.toString() ?: "Sintonizando..."
-
-        _stationName.value = player.mediaMetadata.artist?.toString() ?: "Sintonizando..."
-        _iconPath.value = player.mediaMetadata.extras?.getString("icon_path")
+        val meta = player.mediaMetadata
+        if (player.isPlaying || !meta.artist.isNullOrBlank()) {
+            _hasTunedOnce.value = true
+            _showMainMenu.value = false
+            _isAppLoading.value = false
+            _currentTrackTitle.value = meta.title?.toString() ?: "Sintonizando..."
+            _stationName.value = meta.artist?.toString() ?: "Sintonizando..."
+            _iconPath.value = meta.extras?.getString("icon_path")
+            _frequency.value = meta.subtitle?.toString() ?: "---"
+        }
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
             }
 
-            override fun onMediaMetadataChanged(metadata: androidx.media3.common.MediaMetadata) {
-                _currentTrackTitle.value = metadata.title?.toString() ?: "Sintonizando"
-
-                _stationName.value = metadata.artist?.toString() ?: "Rádio"
+            override fun onMediaMetadataChanged(metadata: MediaMetadata) {
+                val title = metadata.title?.toString()
+                val artist = metadata.artist?.toString()
+                if (!title.isNullOrBlank() || !artist.isNullOrBlank()) {
+                    _hasTunedOnce.value = true
+                }
+                _currentTrackTitle.value = title ?: "Sintonizando..."
+                _stationName.value = artist ?: "Rádio"
                 _iconPath.value = metadata.extras?.getString("icon_path")
-
                 _frequency.value = metadata.subtitle?.toString() ?: "100.0 FM"
             }
         })
@@ -152,8 +275,8 @@ class RadioViewModel : ViewModel() {
 
     fun switchGame(gameFolder: String) {
         if (gameFolder == _selectedGame.value) return
-
         loadGameConfig(gameFolder)
+        _activeStationId.value = null
 
         val command = SessionCommand("SWITCH_GAME", Bundle.EMPTY)
         val args = Bundle().apply { putString("GAME_FOLDER", gameFolder) }
@@ -161,6 +284,8 @@ class RadioViewModel : ViewModel() {
     }
 
     fun switchStation(stationId: String) {
+        _activeStationId.value = stationId
+        _hasTunedOnce.value = true
         val command = SessionCommand("SWITCH_STATION", Bundle.EMPTY)
         val args = Bundle().apply { putString("STATION_ID", stationId) }
         controller?.sendCustomCommand(command, args)
