@@ -1,5 +1,8 @@
 package com.example.radioplayer.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -30,12 +33,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -84,6 +91,14 @@ fun MainMenuScreen(viewModel: RadioViewModel) {
     val activeTrackTitle by viewModel.currentTrackTitle.collectAsState()
     val activeIconPath by viewModel.iconPath.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
+    val isImportingPack by viewModel.isImportingPack.collectAsState()
+    val importBannerMessage by viewModel.importBannerMessage.collectAsState()
+
+    val zipPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importStationPack(uri)
+    }
 
     val context = LocalContext.current
     val menuFont = rememberGameFont(context, menuFontAssetPath)
@@ -142,29 +157,109 @@ fun MainMenuScreen(viewModel: RadioViewModel) {
                     )
                 }
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, accentColor.copy(alpha = 0.5f), CircleShape)
+                            .clickable(enabled = !isImportingPack) {
+                                zipPickerLauncher.launch(
+                                    arrayOf("application/zip", "application/x-zip-compressed", "*/*")
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (isImportingPack) {
+                                CircularProgressIndicator(
+                                    color = accentColor,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileUpload,
+                                    contentDescription = "Import ZIP pack",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Text(
+                                text = "IMPORT",
+                                color = accentColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.14f),
+                        modifier = Modifier.border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${stations.size}",
+                                color = accentColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = importBannerMessage != null) {
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(12.dp),
                     color = accentColor.copy(alpha = 0.14f),
-                    modifier = Modifier.border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Radio,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(14.dp)
-                        )
                         Text(
-                            text = "${stations.size} STATIONS",
-                            color = accentColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
+                            text = importBannerMessage.orEmpty(),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = { viewModel.dismissImportBanner() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss",
+                                tint = Color.White.copy(alpha = 0.75f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -246,7 +341,12 @@ fun MainMenuScreen(viewModel: RadioViewModel) {
                         isOnAir = isOnAir,
                         accentColor = accentColor,
                         fontFamily = menuFont,
-                        onSelect = { viewModel.selectMenuStation(station.id) }
+                        onSelect = { viewModel.selectMenuStation(station.id) },
+                        onDeleteImported = if (station.isImported) {
+                            { viewModel.deleteImportedStation(station.gameFolder, station.id) }
+                        } else {
+                            null
+                        }
                     )
                 }
             }
@@ -349,7 +449,8 @@ private fun StationGridCard(
     isOnAir: Boolean,
     accentColor: Color,
     fontFamily: FontFamily,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
+    onDeleteImported: (() -> Unit)? = null
 ) {
     val bitmap = rememberAssetBitmap(station.iconPath)
     val scale by animateFloatAsState(if (isSelected) 1.02f else 1.0f, label = "cardScale")
@@ -400,13 +501,31 @@ private fun StationGridCard(
                     Spacer(modifier = Modifier.width(1.dp))
                 }
 
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Selected",
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (onDeleteImported != null) {
+                        IconButton(
+                            onClick = onDeleteImported,
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove imported station",
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 

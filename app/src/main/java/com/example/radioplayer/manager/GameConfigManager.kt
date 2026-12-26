@@ -4,29 +4,17 @@ import android.content.Context
 import androidx.core.graphics.toColorInt
 import com.example.radioplayer.models.GameColors
 import org.json.JSONObject
-import java.io.IOException
 
 /**
- * Responsabilidade única: descobrir quais "jogos" (pastas raiz) existem nos
- * assets e ler o `general/config.json` de cada um (fonte, cores, estilo do
- * seletor de estação).
- *
- * Antes essa lógica (getAvailableGames, isGameFolder, getGameFontAssetPath,
- * getGameColors, isValidHexColor) vivia dentro do RadioStationFactory,
- * misturada com a lógica de montagem de estações — que é uma responsabilidade
- * bem diferente (dados de reprodução vs. configuração visual/estrutural).
+ * Descobre os jogos disponíveis (assets do APK + pacotes importados) e lê
+ * `general/config.json` (fonte, cores e estilo do seletor).
  */
 object GameConfigManager {
 
     const val DEFAULT_GAME_FOLDER = "GTA San Andreas"
 
     fun getAvailableGames(context: Context): List<String> {
-        val assetManager = context.assets
-        val rootItems = try {
-            assetManager.list("") ?: emptyArray()
-        } catch (e: IOException) {
-            emptyArray()
-        }
+        val rootItems = AssetStorage.list(context, "")
         return rootItems.filter { item -> isGameFolder(context, item) }.sorted()
     }
 
@@ -37,25 +25,17 @@ object GameConfigManager {
     }
 
     private fun isGameFolder(context: Context, folderName: String): Boolean {
-        val assetManager = context.assets
-        return try {
-            val subItems = assetManager.list(folderName) ?: return false
-            if (!subItems.contains("general")) return false
-
-            subItems.any { sub ->
-                val subSubItems = assetManager.list("$folderName/$sub") ?: emptyArray()
-                subSubItems.contains("logo.png")
-            }
-        } catch (e: IOException) {
-            false
+        val subItems = AssetStorage.list(context, folderName)
+        if (subItems.isEmpty()) return false
+        return subItems.any { sub ->
+            sub != "general" && AssetStorage.exists(context, "$folderName/$sub/logo.png")
         }
     }
 
     fun getGameFontAssetPath(context: Context, gameFolder: String): String? {
-        val assetManager = context.assets
         return try {
             val configPath = "$gameFolder/general/config.json"
-            val jsonString = assetManager.open(configPath).bufferedReader().use { it.readText() }
+            val jsonString = AssetStorage.open(context, configPath).bufferedReader().use { it.readText() }
             val jsonObject = JSONObject(jsonString)
 
             val fontFileName = if (jsonObject.has("fontFamily")) {
@@ -65,8 +45,7 @@ object GameConfigManager {
             } ?: return null
 
             val fontPath = "$gameFolder/general/fonts/$fontFileName"
-
-            val fontsDirFiles = assetManager.list("$gameFolder/general/fonts") ?: emptyArray()
+            val fontsDirFiles = AssetStorage.list(context, "$gameFolder/general/fonts")
             if (fontFileName !in fontsDirFiles) {
                 println("Aviso: config.json de '$gameFolder' referencia '$fontFileName', mas o arquivo não foi encontrado em general/fonts/. Usando fonte padrão.")
                 return null
@@ -79,10 +58,9 @@ object GameConfigManager {
     }
 
     fun getGameColors(context: Context, gameFolder: String): GameColors {
-        val assetManager = context.assets
         return try {
             val configPath = "$gameFolder/general/config.json"
-            val jsonString = assetManager.open(configPath).bufferedReader().use { it.readText() }
+            val jsonString = AssetStorage.open(context, configPath).bufferedReader().use { it.readText() }
             val jsonObject = JSONObject(jsonString)
 
             val textColor = jsonObject.optString("textColor", GameColors.DEFAULT_TEXT_COLOR)

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.example.radioplayer.R
+import com.example.radioplayer.manager.AssetStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -42,7 +43,7 @@ fun rememberGameFont(context: android.content.Context, fontAssetPath: String?): 
                 val ext = fontAssetPath.substringAfterLast(".", "ttf")
                 val cachedFile = File(context.cacheDir, "font_${fontAssetPath.hashCode()}.$ext")
                 if (!cachedFile.exists()) {
-                    context.assets.open(fontAssetPath).use { input ->
+                    AssetStorage.open(context, fontAssetPath).use { input ->
                         cachedFile.outputStream().use { output -> input.copyTo(output) }
                     }
                 }

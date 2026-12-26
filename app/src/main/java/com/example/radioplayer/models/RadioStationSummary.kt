@@ -16,5 +16,6 @@ data class RadioStationSummary(
     val gameFolder: String,
     val name: String,
     val frequency: String,
-    val iconPath: String
+    val iconPath: String,
+    val isImported: Boolean = false
 )

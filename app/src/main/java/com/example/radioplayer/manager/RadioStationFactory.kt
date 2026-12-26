@@ -1,7 +1,6 @@
 package com.example.radioplayer.manager
 
 import android.content.Context
-import android.content.res.AssetManager
 import com.example.radioplayer.manager.AudioDurationProbe.computeDurationMs
 import com.example.radioplayer.manager.SpecialTrackBuilder.buildNewsTemplate
 import com.example.radioplayer.manager.SpecialTrackBuilder.buildRadioHellos
@@ -11,24 +10,23 @@ import com.example.radioplayer.models.AudioType
 import com.example.radioplayer.models.RadioStation
 import com.example.radioplayer.models.RadioStationSummary
 import org.json.JSONObject
-import java.io.IOException
 
 object RadioStationFactory {
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "m4a", "aac")
 
     fun createFromAssets(context: Context, gameFolder: String, stationFolder: String): RadioStation? {
-        val assetManager = context.assets
         val basePath = "$gameFolder/$stationFolder"
         val sharedAdsPath = "$gameFolder/general/ads"
         val sharedNewsPath = "$gameFolder/general/news"
 
         return try {
-            val isGtaV = gameFolder.contains("GTA V", ignoreCase = true)
+            val isGtaV = gameFolder.contains("GTA V", ignoreCase = true) ||
+                AssetStorage.list(context, "$basePath/dj").isNotEmpty()
 
-            val musicItems = (assetManager.list("$basePath/music") ?: emptyArray()).sorted()
-            val jingleFiles = listAudioFiles(assetManager, "$basePath/jingles")
-            val adFiles = listAudioFiles(assetManager, sharedAdsPath)
+            val musicItems = AssetStorage.list(context, "$basePath/music")
+            val jingleFiles = listAudioFiles(context, "$basePath/jingles")
+            val adFiles = listAudioFiles(context, sharedAdsPath)
 
             val djTracks = mutableListOf<AudioTrack>()
             val idPrefix = "${gameFolder.replace(" ", "_")}_$stationFolder"
@@ -38,7 +36,7 @@ object RadioStationFactory {
                 val djSubFolders = listOf("mono", "outro_ads", "outro_general", "outro_news")
                 for (subFolder in djSubFolders) {
                     val subPath = "$basePath/dj/$subFolder"
-                    for (fileName in listAudioFiles(assetManager, subPath)) {
+                    for (fileName in listAudioFiles(context, subPath)) {
                         val filePath = "$subPath/$fileName"
                         djTracks.add(
                             AudioTrack(
@@ -46,13 +44,13 @@ object RadioStationFactory {
                                 title = "Locução ($subFolder)",
                                 filePath = filePath,
                                 type = AudioType.DJ_TALK,
-                                durationMs = computeDurationMs(assetManager, filePath)
+                                durationMs = computeDurationMs(context, filePath)
                             )
                         )
                     }
                 }
             } else {
-                for (fileName in listAudioFiles(assetManager, "$basePath/dj_talks")) {
+                for (fileName in listAudioFiles(context, "$basePath/dj_talks")) {
                     val filePath = "$basePath/dj_talks/$fileName"
                     djTracks.add(
                         AudioTrack(
@@ -60,13 +58,12 @@ object RadioStationFactory {
                             title = "Locução",
                             filePath = filePath,
                             type = AudioType.DJ_TALK,
-                            durationMs = computeDurationMs(assetManager, filePath)
+                            durationMs = computeDurationMs(context, filePath)
                         )
                     )
                 }
             }
 
-            // Tratamento das músicas (suporte a arquivos soltos ou pastas de Special Tracks)
             val musicTracks = musicItems.mapNotNull { itemName ->
                 val extension = itemName.substringAfterLast(".", "").lowercase()
                 if (extension in AUDIO_EXTENSIONS) {
@@ -76,10 +73,10 @@ object RadioStationFactory {
                         title = itemName.substringBeforeLast("."),
                         filePath = filePath,
                         type = AudioType.MUSIC,
-                        durationMs = computeDurationMs(assetManager, filePath)
+                        durationMs = computeDurationMs(context, filePath)
                     )
                 } else {
-                    buildSpecialTrack(assetManager, idPrefix, basePath, itemName, isOverlayTrack = isGtaV)
+                    buildSpecialTrack(context, idPrefix, basePath, itemName, isOverlayTrack = isGtaV)
                 }
             }
 
@@ -101,8 +98,7 @@ object RadioStationFactory {
                 )
             }
 
-            // Carrega todos os clipes de notícias compartilhadas (GTA V) ou o template composto da estação (Fallout)
-            val sharedNewsFiles = listAudioFiles(assetManager, sharedNewsPath)
+            val sharedNewsFiles = listAudioFiles(context, sharedNewsPath)
             val newsTracks = sharedNewsFiles.map { fileName ->
                 val newsPath = "$sharedNewsPath/$fileName"
                 AudioTrack(
@@ -110,16 +106,16 @@ object RadioStationFactory {
                     title = "Noticiário",
                     filePath = newsPath,
                     type = AudioType.NEWS_BLOCK,
-                    durationMs = computeDurationMs(assetManager, newsPath)
+                    durationMs = computeDurationMs(context, newsPath)
                 )
             }
             val newsTemplate = if (newsTracks.isEmpty()) {
-                buildNewsTemplate(assetManager, idPrefix, basePath)
+                buildNewsTemplate(context, idPrefix, basePath)
             } else {
                 null
             }
 
-            val (prettyName, stationFrequency) = readStationInfo(assetManager, basePath, stationFolder)
+            val (prettyName, stationFrequency) = readStationInfo(context, basePath, stationFolder)
 
             RadioStation(
                 id = stationFolder,
@@ -133,25 +129,26 @@ object RadioStationFactory {
                 ads = ads,
                 newsTemplate = newsTemplate,
                 newsTracks = newsTracks,
-                radioHellos = buildRadioHellos(assetManager, idPrefix, basePath)
+                radioHellos = buildRadioHellos(context, idPrefix, basePath)
             )
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             e.printStackTrace()
             null
         }
     }
 
-    private fun listAudioFiles(assetManager: AssetManager, path: String): List<String> {
-        return (assetManager.list(path) ?: emptyArray())
+    private fun listAudioFiles(context: Context, path: String): List<String> {
+        return AssetStorage.list(context, path)
             .filter { it.substringAfterLast(".", "").lowercase() in AUDIO_EXTENSIONS }
-            .sorted()
     }
 
-    private fun readStationInfo(assetManager: AssetManager, basePath: String, stationFolder: String): Pair<String, String> {
+    private fun readStationInfo(context: Context, basePath: String, stationFolder: String): Pair<String, String> {
         var prettyName = stationFolder
         var stationFrequency = "89.9 FM"
         try {
-            val jsonString = assetManager.open("$basePath/station_info.json").bufferedReader().use { it.readText() }
+            val jsonString = AssetStorage.open(context, "$basePath/station_info.json")
+                .bufferedReader()
+                .use { it.readText() }
             val jsonObject = JSONObject(jsonString)
             if (jsonObject.has("name")) prettyName = jsonObject.getString("name")
             if (jsonObject.has("frequency")) stationFrequency = jsonObject.getString("frequency")
@@ -164,32 +161,23 @@ object RadioStationFactory {
     }
 
     fun listStationFolderIds(context: Context, gameFolder: String): List<String> {
-        val assetManager = context.assets
-        return try {
-            val items = assetManager.list(gameFolder) ?: emptyArray()
-            items.filter { item ->
-                if (item == "general") return@filter false
-                val subItems = assetManager.list("$gameFolder/$item") ?: emptyArray()
-                subItems.contains("logo.png")
-            }.sorted()
-        } catch (e: IOException) {
-            e.printStackTrace()
-            emptyList()
+        return AssetStorage.list(context, gameFolder).filter { item ->
+            item != "general" && AssetStorage.exists(context, "$gameFolder/$item/logo.png")
         }
     }
 
     fun getStationSummaries(context: Context, gameFolder: String): List<RadioStationSummary> {
-        val assetManager = context.assets
         return listStationFolderIds(context, gameFolder).map { stationFolder ->
             val basePath = "$gameFolder/$stationFolder"
-            val (prettyName, stationFrequency) = readStationInfo(assetManager, basePath, stationFolder)
+            val (prettyName, stationFrequency) = readStationInfo(context, basePath, stationFolder)
 
             RadioStationSummary(
                 id = stationFolder,
                 gameFolder = gameFolder,
                 name = prettyName,
                 frequency = stationFrequency,
-                iconPath = "$basePath/logo.png"
+                iconPath = "$basePath/logo.png",
+                isImported = AssetStorage.isImportedStation(context, gameFolder, stationFolder)
             )
         }
     }

@@ -2,6 +2,7 @@ package com.example.radioplayer.viewmodel
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,8 +11,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.example.radioplayer.manager.AssetStorage
 import com.example.radioplayer.manager.GameConfigManager
+import com.example.radioplayer.manager.RadioPreferences
 import com.example.radioplayer.manager.RadioStationFactory
+import com.example.radioplayer.manager.StationPackImporter
 import com.example.radioplayer.models.GameColors
 import com.example.radioplayer.models.RadioStationSummary
 import com.example.radioplayer.service.RadioMediaService
@@ -108,9 +112,18 @@ class RadioViewModel : ViewModel() {
     private val _allGameColors = MutableStateFlow<Map<String, GameColors>>(emptyMap())
     val allGameColors = _allGameColors.asStateFlow()
 
+    private val _isImportingPack = MutableStateFlow(false)
+    val isImportingPack = _isImportingPack.asStateFlow()
+
+    private val _importBannerMessage = MutableStateFlow<String?>(null)
+    val importBannerMessage = _importBannerMessage.asStateFlow()
+
     fun initController(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+
+        _isStaticEnabled.value = RadioPreferences.isStaticEnabled(context)
+        _staticVolume.value = RadioPreferences.getStaticVolume(context)
 
         val sessionToken = SessionToken(context, ComponentName(context, RadioMediaService::class.java))
         controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
@@ -122,36 +135,93 @@ class RadioViewModel : ViewModel() {
         viewModelScope.launch {
             coroutineScope {
                 val minSplash = async { delay(1100L) }
-                val games = withContext(Dispatchers.IO) { GameConfigManager.getAvailableGames(context) }
-                _availableGames.value = games
-
-                val colorsByGame = withContext(Dispatchers.IO) {
-                    games.associateWith { GameConfigManager.getGameColors(context, it) }
-                }
-                _allGameColors.value = colorsByGame
-
-                val defaultGame = if (games.isEmpty()) "" else GameConfigManager.getDefaultGameFolder(games)
-                val bundle = fetchGameBundle(context.applicationContext, defaultGame)
-                _selectedGame.value = defaultGame
-                _availableStations.value = bundle.summaries
-                _gameFontAssetPath.value = bundle.fontPath
-                _gameColors.value = bundle.colors
-
-                _menuSelectedGame.value = defaultGame
-                _menuStations.value = bundle.summaries
-                _menuFontAssetPath.value = bundle.fontPath
-                _menuColors.value = bundle.colors
-                val preferredId = if (defaultGame.equals(GameConfigManager.DEFAULT_GAME_FOLDER, ignoreCase = true)) {
-                    bundle.summaries.firstOrNull { it.id == "k-dst" }?.id
-                } else {
-                    null
-                }
-                _menuSelectedStationId.value = preferredId ?: bundle.summaries.firstOrNull()?.id
-
+                refreshGamesAndSelectDefault(context.applicationContext, preferSaved = true)
                 minSplash.await()
             }
             _isAppLoading.value = false
         }
+    }
+
+    private suspend fun refreshGamesAndSelectDefault(
+        ctx: Context,
+        preferSaved: Boolean,
+        overrideGame: String? = null
+    ) {
+        val games = withContext(Dispatchers.IO) { GameConfigManager.getAvailableGames(ctx) }
+        _availableGames.value = games
+
+        val colorsByGame = withContext(Dispatchers.IO) {
+            games.associateWith { GameConfigManager.getGameColors(ctx, it) }
+        }
+        _allGameColors.value = colorsByGame
+
+        val savedGame = if (preferSaved) RadioPreferences.getLastGame(ctx)?.takeIf { it in games } else null
+        val targetGame = overrideGame?.takeIf { it in games }
+            ?: savedGame
+            ?: if (games.isEmpty()) "" else GameConfigManager.getDefaultGameFolder(games)
+
+        val bundle = fetchGameBundle(ctx, targetGame)
+        _selectedGame.value = targetGame
+        _availableStations.value = bundle.summaries
+        _gameFontAssetPath.value = bundle.fontPath
+        _gameColors.value = bundle.colors
+
+        _menuSelectedGame.value = targetGame
+        _menuStations.value = bundle.summaries
+        _menuFontAssetPath.value = bundle.fontPath
+        _menuColors.value = bundle.colors
+
+        val savedStation = if (preferSaved && targetGame == savedGame) {
+            RadioPreferences.getLastStationId(ctx)?.let { sid ->
+                bundle.summaries.firstOrNull { it.id == sid }?.id
+            }
+        } else {
+            null
+        }
+        val preferredId = if (targetGame.equals(GameConfigManager.DEFAULT_GAME_FOLDER, ignoreCase = true)) {
+            bundle.summaries.firstOrNull { it.id == "k-dst" }?.id
+        } else {
+            null
+        }
+        _menuSelectedStationId.value = savedStation ?: preferredId ?: bundle.summaries.firstOrNull()?.id
+    }
+
+    fun importStationPack(zipUri: Uri) {
+        val ctx = appContext ?: return
+        if (_isImportingPack.value) return
+        _isImportingPack.value = true
+
+        viewModelScope.launch {
+            val fallbackGame = _menuSelectedGame.value.ifBlank { GameConfigManager.DEFAULT_GAME_FOLDER }
+            val result = withContext(Dispatchers.IO) {
+                StationPackImporter.importFromUri(ctx, zipUri, fallbackGame)
+            }
+            if (result.success) {
+                configCache.clear()
+                val targetGame = result.importedGames.firstOrNull() ?: fallbackGame
+                refreshGamesAndSelectDefault(ctx, preferSaved = false, overrideGame = targetGame)
+            }
+            _importBannerMessage.value = result.message
+            _isImportingPack.value = false
+        }
+    }
+
+    fun deleteImportedStation(gameFolder: String, stationId: String) {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                AssetStorage.deleteImportedStation(ctx, gameFolder, stationId)
+            }
+            if (deleted) {
+                configCache.remove(gameFolder)
+                refreshGamesAndSelectDefault(ctx, preferSaved = false, overrideGame = gameFolder)
+                _importBannerMessage.value = "Removed imported station '$stationId'."
+            }
+        }
+    }
+
+    fun dismissImportBanner() {
+        _importBannerMessage.value = null
     }
 
     private suspend fun fetchGameBundle(ctx: Context, gameFolder: String): GameUiBundle {

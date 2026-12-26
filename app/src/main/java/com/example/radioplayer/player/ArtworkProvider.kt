@@ -1,13 +1,14 @@
 package com.example.radioplayer.player
 
-import android.content.res.AssetManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.graphics.scale
+import com.example.radioplayer.manager.AssetStorage
 import com.example.radioplayer.models.RadioStation
 import java.io.ByteArrayOutputStream
 
-class ArtworkProvider(private val assets: AssetManager) {
+class ArtworkProvider(private val context: Context) {
 
     private val cache = mutableMapOf<String, ByteArray>()
 
@@ -16,7 +17,7 @@ class ArtworkProvider(private val assets: AssetManager) {
         cache[iconPath]?.let { return it }
 
         return try {
-            val originalBitmap = assets.open(iconPath).use { BitmapFactory.decodeStream(it) } ?: return null
+            val originalBitmap = AssetStorage.open(context, iconPath).use { BitmapFactory.decodeStream(it) } ?: return null
 
             val maxDimension = 512
             val scale = minOf(1f, maxDimension.toFloat() / maxOf(originalBitmap.width, originalBitmap.height))

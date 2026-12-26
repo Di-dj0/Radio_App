@@ -1,5 +1,6 @@
 package com.example.radioplayer.player
 
+import android.content.Context
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -43,13 +44,13 @@ object MediaItemFactory {
         return builder.build()
     }
 
-    fun buildMediaItems(track: AudioTrack, metadata: MediaMetadata): List<MediaItem> {
+    fun buildMediaItems(context: Context, track: AudioTrack, metadata: MediaMetadata): List<MediaItem> {
         if (!track.hasSegments) {
             if (track.filePath.isBlank()) return emptyList()
             val mediaId = if (track.isLongSoloDjTalk) "${track.id}_djlong_" else track.id
             return listOf(
                 MediaItem.Builder()
-                    .setUri(assetUri(track.filePath))
+                    .setUri(assetUri(context, track.filePath))
                     .setMediaId(mediaId)
                     .setMediaMetadata(metadata)
                     .build()
@@ -60,7 +61,7 @@ object MediaItemFactory {
         return segmentPaths.mapIndexed { index, path ->
             val fileName = path.substringAfterLast("/")
             MediaItem.Builder()
-                .setUri(assetUri(path))
+                .setUri(assetUri(context, path))
                 .setMediaId("${track.id}_seg_${index}_${fileName}")
                 .setMediaMetadata(metadata)
                 .build()

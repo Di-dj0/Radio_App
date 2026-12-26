@@ -1,5 +1,6 @@
 package com.example.radioplayer.player
 
+import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,21 +37,23 @@ class StaticNoiseEngine(
         player.volume = intensityCeiling * 0.3f
     }
 
-    fun start(ruidoAssetPath: String) {
+    fun start(context: Context, ruidoAssetPath: String) {
         val mediaItem = MediaItem.Builder()
-            .setUri(assetUri(ruidoAssetPath))
+            .setUri(assetUri(context, ruidoAssetPath))
             .setMediaId("static_loop_persistent")
             .build()
 
         player.setMediaItem(mediaItem)
         player.prepare()
 
-        val initialVol = intensityCeiling * 0.3f
+        val initialVol = if (isEnabled) intensityCeiling * 0.3f else 0f
         player.volume = initialVol
-        onStaticVolumeChanged?.invoke(intensityCeiling)
+        onStaticVolumeChanged?.invoke(if (isEnabled) intensityCeiling else 0f)
 
-        player.play()
-        startCrackleEffect()
+        if (isEnabled) {
+            player.play()
+            startCrackleEffect()
+        }
     }
 
     fun startCrackleEffect() {

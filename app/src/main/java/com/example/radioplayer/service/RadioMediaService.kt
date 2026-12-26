@@ -12,7 +12,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.example.radioplayer.manager.AssetStorage
 import com.example.radioplayer.manager.GameConfigManager
+import com.example.radioplayer.manager.RadioPreferences
 import com.example.radioplayer.manager.RadioStationFactory
 import com.example.radioplayer.manager.StationPlaylistManager
 import com.example.radioplayer.models.AudioTrack
@@ -75,7 +77,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
             dualDeck.setStaticVolumeScale(musicVolumeScale)
         }
 
-        artworkProvider = ArtworkProvider(assets)
+        artworkProvider = ArtworkProvider(this)
         crossfadeScheduler = CrossfadeScheduler(serviceScope, { playbackManager }, this)
 
         exoA.addListener(createPlayerListener(dualDeck.deckA))
@@ -92,7 +94,13 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
             .build()
 
         val availableGames = GameConfigManager.getAvailableGames(this)
-        currentGameFolder = GameConfigManager.getDefaultGameFolder(availableGames)
+        val savedGame = RadioPreferences.getLastGame(this)?.takeIf { it in availableGames }
+        currentGameFolder = savedGame ?: GameConfigManager.getDefaultGameFolder(availableGames)
+
+        staticEngine.setIntensityCeiling(RadioPreferences.getStaticVolume(this))
+        if (!RadioPreferences.isStaticEnabled(this)) {
+            staticEngine.setEnabled(false)
+        }
 
         crossfadeScheduler.start()
         loadInitialStation()
@@ -105,16 +113,26 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
         }
     }
 
+    private fun resolveGeneralAudioPath(gameFolder: String, fileName: String): String {
+        val candidate = "$gameFolder/general/$fileName"
+        return if (AssetStorage.exists(this, candidate)) {
+            candidate
+        } else {
+            "${GameConfigManager.DEFAULT_GAME_FOLDER}/general/$fileName"
+        }
+    }
+
     private fun ensureStaticStarted(gameFolder: String = currentGameFolder) {
         if (!hasStartedRadio) {
             hasStartedRadio = true
-            staticEngine.start("$gameFolder/general/ruido.mp3")
+            staticEngine.start(this, resolveGeneralAudioPath(gameFolder, "ruido.mp3"))
         }
     }
 
     private fun pickDefaultStationId(gameFolder: String): String? {
         val folderIds = RadioStationFactory.listStationFolderIds(this, gameFolder)
-        return folderIds.firstOrNull { it == "k-dst" } ?: folderIds.firstOrNull()
+        val savedStation = RadioPreferences.getLastStationId(this)?.takeIf { it in folderIds }
+        return savedStation ?: folderIds.firstOrNull { it == "k-dst" } ?: folderIds.firstOrNull()
     }
 
     private fun loadInitialStation() {
@@ -242,10 +260,12 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
     }
 
     override fun onSetStaticEnabled(enabled: Boolean) {
+        RadioPreferences.setStaticEnabled(this, enabled)
         staticEngine.setEnabled(enabled)
     }
 
     override fun onSetStaticVolume(volume: Float) {
+        RadioPreferences.setStaticVolume(this, volume)
         staticEngine.setIntensityCeiling(volume)
     }
 
@@ -265,13 +285,13 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
 
     private fun playTuningEffects(tuningGameFolder: String) {
         val fxSequence = listOf(
-            "$tuningGameFolder/general/sintonizando1.mp3",
-            "$tuningGameFolder/general/sintonizando2.mp3"
+            resolveGeneralAudioPath(tuningGameFolder, "sintonizando1.mp3"),
+            resolveGeneralAudioPath(tuningGameFolder, "sintonizando2.mp3")
         ).shuffled()
 
         val mediaItems = fxSequence.mapIndexed { index, path ->
             MediaItem.Builder()
-                .setUri(assetUri(path))
+                .setUri(assetUri(this, path))
                 .setMediaId("general_tuning_$index")
                 .setMediaMetadata(
                     MediaMetadata.Builder()
@@ -306,6 +326,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
 
             if (newStation != null) {
                 currentGameFolder = targetGameFolder
+                RadioPreferences.saveLastSelection(this@RadioMediaService, targetGameFolder, stationId)
                 playbackManager = StationPlaylistManager.create(targetGameFolder, newStation)
 
                 isFirstTrackOfStation = true
@@ -352,7 +373,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
     override fun onPlayVoiceOverlay(filePath: String) {
         try {
             val mediaItem = MediaItem.Builder()
-                .setUri(assetUri(filePath))
+                .setUri(assetUri(this, filePath))
                 .setMediaId("overlay_voice_${System.currentTimeMillis()}")
                 .build()
             exoOverlay.setMediaItem(mediaItem)
@@ -407,7 +428,7 @@ class RadioMediaService : MediaSessionService(), RadioSessionActions, CrossfadeL
             }
 
             val metadata = MediaItemFactory.buildMetadata(nextTrack, station, artworkProvider.getArtwork(station))
-            val mediaItems = MediaItemFactory.buildMediaItems(nextTrack, metadata)
+            val mediaItems = MediaItemFactory.buildMediaItems(this, nextTrack, metadata)
 
             if (mediaItems.isEmpty()) {
                 println("Unable to play track ${nextTrack.id}: No valid file path or segments found.")

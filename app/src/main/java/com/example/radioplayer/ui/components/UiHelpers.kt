@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
+import com.example.radioplayer.manager.AssetStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -49,7 +50,7 @@ fun rememberAssetBitmap(assetPath: String?): ImageBitmap? {
         }
         val decoded = withContext(Dispatchers.IO) {
             try {
-                context.assets.open(assetPath).use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+                AssetStorage.open(context, assetPath).use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
             } catch (e: Exception) {
                 null
             }

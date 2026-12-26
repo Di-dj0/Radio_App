@@ -1,6 +1,6 @@
 package com.example.radioplayer.manager
 
-import android.content.res.AssetManager
+import android.content.Context
 import com.example.radioplayer.models.AudioTrack
 import com.example.radioplayer.models.AudioType
 
@@ -9,14 +9,14 @@ object SpecialTrackBuilder {
     private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "m4a", "aac")
 
     fun buildSpecialTrack(
-        assetManager: AssetManager,
+        context: Context,
         idPrefix: String,
         basePath: String,
         folderName: String,
         isOverlayTrack: Boolean = false
     ): AudioTrack? {
         val folderPath = "$basePath/music/$folderName"
-        val files = (assetManager.list(folderPath) ?: emptyArray()).sorted()
+        val files = AssetStorage.list(context, folderPath)
 
         val introList = mutableListOf<String>()
         val midList = mutableListOf<String>()
@@ -49,11 +49,10 @@ object SpecialTrackBuilder {
         )
     }
 
-    fun buildNewsTemplate(assetManager: AssetManager, idPrefix: String, basePath: String): AudioTrack? {
+    fun buildNewsTemplate(context: Context, idPrefix: String, basePath: String): AudioTrack? {
         val newsPath = "$basePath/news"
-        val files = (assetManager.list(newsPath) ?: emptyArray())
+        val files = AssetStorage.list(context, newsPath)
             .filter { it.substringAfterLast(".", "").lowercase() in AUDIO_EXTENSIONS }
-            .sorted()
         if (files.isEmpty()) return null
 
         val introFiles = files.filter { it.contains("intro", ignoreCase = true) }
@@ -88,11 +87,10 @@ object SpecialTrackBuilder {
         )
     }
 
-    fun buildRadioHellos(assetManager: AssetManager, idPrefix: String, basePath: String): List<AudioTrack> {
+    fun buildRadioHellos(context: Context, idPrefix: String, basePath: String): List<AudioTrack> {
         val helloPath = "$basePath/radio_hello"
-        val files = (assetManager.list(helloPath) ?: emptyArray())
+        val files = AssetStorage.list(context, helloPath)
             .filter { it.substringAfterLast(".", "").lowercase() in AUDIO_EXTENSIONS }
-            .sorted()
         return files.map { fileName ->
             AudioTrack(
                 id = "${idPrefix}_radiohello_$fileName",
